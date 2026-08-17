@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VAULT_DIR="${VAULT_DIR:-$HOME/.vault}"
+ENTRIES_DIR="$VAULT_DIR/entries"
+INDEX="$VAULT_DIR/index"
+IDENTITY="${VAULT_TEST_IDENTITY:-$VAULT_DIR/identity.txt}"
+RECIPIENT_FILE="$VAULT_DIR/recipient"
+BACKUP_RECIPIENT_FILE="$VAULT_DIR/recipient-backup"
+
+die() { echo "vault: $*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage: vault <command> [args]
+
+commands:
+  init [--force]   create vault, generate Secure Enclave key
+  list             list entries (name + description)
+  get <name>       decrypt entry to stdout (Touch ID)
+  add <name>       create entry in $EDITOR
+  edit <name>      edit entry in $EDITOR
+  remove <name>    delete entry
+EOF
+  exit 1
+}
+
+case "${1:-}" in
+  init)   shift; cmd_init "$@" ;;
+  list)   cmd_list ;;
+  get)    shift; cmd_get "$@" ;;
+  add)    shift; cmd_add "$@" ;;
+  edit)   shift; cmd_edit "$@" ;;
+  remove) shift; cmd_remove "$@" ;;
+  *)      usage ;;
+esac

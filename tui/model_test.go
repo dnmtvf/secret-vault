@@ -56,3 +56,70 @@ func TestViewShowsStatus(t *testing.T) {
 		t.Fatalf("view missing status")
 	}
 }
+
+func TestEnterStartsCopy(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(model)
+	if cmd == nil {
+		t.Fatal("expected copy cmd")
+	}
+	if !strings.Contains(m.status, "api") {
+		t.Fatalf("status=%q", m.status)
+	}
+}
+
+func TestCopyResultSetsClipboard(t *testing.T) {
+	clip := &FakeClipboard{}
+	m := newModel(NewBackend(), clip)
+	updated, cmd := m.Update(copyResultMsg{name: "api", body: "secret"})
+	m = updated.(model)
+	if clip.Content != "secret" {
+		t.Fatalf("clipboard=%q", clip.Content)
+	}
+	if cmd == nil {
+		t.Fatal("expected auto-clear tick")
+	}
+	if !strings.Contains(m.status, "45s") {
+		t.Fatalf("status=%q", m.status)
+	}
+}
+
+func TestCopyErrorSetsStatusOnly(t *testing.T) {
+	clip := &FakeClipboard{}
+	m := newModel(NewBackend(), clip)
+	updated, _ := m.Update(copyResultMsg{name: "api", err: errTest})
+	m = updated.(model)
+	if clip.Sets != 0 || !strings.Contains(m.status, "boom") {
+		t.Fatalf("clip=%+v status=%q", clip, m.status)
+	}
+}
+
+func TestAutoClear(t *testing.T) {
+	clip := &FakeClipboard{}
+	m := newModel(NewBackend(), clip)
+	updated, _ := m.Update(copyResultMsg{name: "api", body: "secret"})
+	m = updated.(model)
+	seq := m.copySeq
+	updated, _ = m.Update(clearMsg{seq: seq})
+	m = updated.(model)
+	if clip.Content != "" || !strings.Contains(m.status, "cleared") {
+		t.Fatalf("clip=%+v status=%q", clip, m.status)
+	}
+}
+
+func TestStaleClearIgnored(t *testing.T) {
+	clip := &FakeClipboard{}
+	m := newModel(NewBackend(), clip)
+	updated, _ := m.Update(copyResultMsg{name: "a", body: "first"})
+	m = updated.(model)
+	updated, _ = m.Update(copyResultMsg{name: "b", body: "second"})
+	m = updated.(model)
+	updated, _ = m.Update(clearMsg{seq: m.copySeq - 1}) // stale
+	m = updated.(model)
+	if clip.Content != "second" {
+		t.Fatalf("clipboard=%q", clip.Content)
+	}
+}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -36,6 +38,25 @@ func loadEntries(b *Backend) tea.Cmd {
 		}
 		return entriesMsg(entries)
 	}
+}
+
+// Messages for the copy flow.
+type copyResultMsg struct {
+	name string
+	body string
+	err  error
+}
+type clearMsg struct{ seq int }
+
+func copySecret(b *Backend, name string, seq int) tea.Cmd {
+	return func() tea.Msg {
+		body, err := b.Get(name)
+		return copyResultMsg{name: name, body: body, err: err}
+	}
+}
+
+func autoClear(seq int) tea.Cmd {
+	return tea.Tick(clearAfter, func(time.Time) tea.Msg { return clearMsg{seq} })
 }
 
 type model struct {
@@ -80,11 +101,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case errMsg:
 		m.status = msg.err.Error()
 		return m, nil
+	case copyResultMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		m.copySeq++
+		if err := m.clip.Set(msg.body); err != nil {
+			m.status = "clipboard error: " + err.Error()
+			return m, nil
+		}
+		m.status = "copied '" + msg.name + "' — clears in 45s"
+		return m, autoClear(m.copySeq)
+	case clearMsg:
+		if msg.seq == m.copySeq && m.copySeq > 0 {
+			m.clip.Set("")
+			m.status = "clipboard cleared"
+		}
+		return m, nil
 	case tea.KeyMsg:
 		if m.screen == screenList && m.list.FilterState() != list.Filtering {
 			switch msg.String() {
 			case "ctrl+c", "q":
+				if m.copySeq > 0 {
+					m.clip.Set("")
+				}
 				return m, tea.Quit
+			case "enter":
+				if it, ok := m.list.SelectedItem().(item); ok {
+					m.status = "Touch ID required for '" + it.Name + "'…"
+					return m, copySecret(m.backend, it.Name, m.copySeq+1)
+				}
 			}
 		}
 	}

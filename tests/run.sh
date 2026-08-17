@@ -125,6 +125,18 @@ check "failing editor aborts add" "1" "$?"
 check "no plaintext temp leaked" "0" "$(ls "${TMPDIR:-/tmp}"/vault.* 2>/dev/null | wc -l | tr -d ' ')"
 teardown
 
+setup
+printf 'x\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+printf 'api\ttest api key\n' > "$VAULT_DIR/index"
+printf 'n\n' | "$VAULT" remove api 2>/dev/null
+check "remove declines on 'n'" "1" "$?"
+check "declined remove keeps file" "0" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)"
+printf 'y\n' | "$VAULT" remove api >/dev/null 2>&1
+check "remove exits 0 on 'y'" "0" "$?"
+check "remove deletes file" "1" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)"
+check "remove clears index" "" "$(cat "$VAULT_DIR/index")"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

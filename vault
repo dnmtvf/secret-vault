@@ -181,6 +181,19 @@ cmd_edit() {
   echo "vault: updated '$name'" >&2
 }
 
+cmd_remove() {
+  local name="${1:-}"
+  valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  local f="$ENTRIES_DIR/$name.age"
+  [ -f "$f" ] || die "no entry '$name'"
+  printf "vault: remove '%s'? [y/N] " "$name" >&2
+  read -r confirm
+  [ "$confirm" = "y" ] || die "aborted"
+  rm -f "$f"
+  index_del "$name"
+  echo "vault: removed '$name'" >&2
+}
+
 case "${1:-}" in
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;

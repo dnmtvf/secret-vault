@@ -220,6 +220,35 @@ HOME="$HOME_DIR" ./install-skills.sh --agents-md "$TEST_DIR/AGENTS.md" >/dev/nul
 check "agents-md double-append guarded" "$lines_before" "$(wc -l < "$TEST_DIR/AGENTS.md" | tr -d ' ')"
 teardown
 
+# --- non-interactive write flags (TUI backend) ---
+
+setup
+printf '# api\n\n## Credentials\n- KEY=v1\n' > "$TEST_DIR/body.txt"
+"$VAULT" add api --desc "flag add" --body-file "$TEST_DIR/body.txt" >/dev/null 2>&1
+check "flag add exits 0" "0" "$?"
+check "flag add updates index" "api	flag add" "$(cat "$VAULT_DIR/index")"
+out=$("$VAULT" get api)
+case "$out" in *KEY=v1*) ok "flag add round-trip" ;; *) bad "flag add round-trip"; echo "  got: $out" ;; esac
+check "flag add no leftover temp" "0" "$(ls "${TMPDIR:-/tmp}"/vault.* 2>/dev/null | wc -l | tr -d ' ')"
+
+printf 'x\n' > "$TEST_DIR/empty-ok.txt"; : > "$TEST_DIR/empty.txt"
+"$VAULT" add nope --body-file "$TEST_DIR/body.txt" 2>/dev/null
+check "add --body-file without --desc rejected" "1" "$?"
+"$VAULT" add nope --desc x --body-file "$TEST_DIR/empty.txt" 2>/dev/null
+check "add with empty body rejected" "1" "$?"
+"$VAULT" add nope --desc x --bogus 2>/dev/null
+check "unknown flag rejected" "1" "$?"
+
+printf '# api\n\n## Credentials\n- KEY=v2\n' > "$TEST_DIR/body2.txt"
+"$VAULT" edit api --body-file "$TEST_DIR/body2.txt" --desc "flag edit" </dev/null >/dev/null 2>&1
+check "flag edit exits 0" "0" "$?"
+out=$("$VAULT" get api)
+case "$out" in *KEY=v2*) ok "flag edit round-trip" ;; *) bad "flag edit round-trip"; echo "  got: $out" ;; esac
+check "flag edit updates desc" "api	flag edit" "$(cat "$VAULT_DIR/index")"
+"$VAULT" edit api --body-file "$TEST_DIR/body2.txt" </dev/null >/dev/null 2>&1
+check "flag edit without --desc keeps desc" "api	flag edit" "$(cat "$VAULT_DIR/index")"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

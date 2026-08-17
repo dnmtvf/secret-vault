@@ -122,14 +122,32 @@ cmd_add() {
   require_identity
   local name="${1:-}"
   valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  shift
   [ -f "$ENTRIES_DIR/$name.age" ] && die "entry '$name' already exists"
+  local desc="" body_file=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --desc)      shift; desc="${1:-}" ;;
+      --body-file) shift; body_file="${1:-}" ;;
+      *) die "unknown flag: $1" ;;
+    esac
+    shift
+  done
+  if [ -n "$body_file" ]; then
+    [ -n "$desc" ] || die "--desc required with --body-file"
+    [ -s "$body_file" ] || die "body file empty or missing: $body_file"
+    encrypt_entry "$ENTRIES_DIR/$name.age" < "$body_file"
+    index_set "$name" "$desc"
+    echo "vault: added '$name'" >&2
+    return 0
+  fi
   printf 'description (one line): ' >&2
   read -r desc || true
   [ -n "$desc" ] || die "description required"
   local tmp before
   tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
-  trap 'rm -Pf "$tmp"' EXIT
   chmod 600 "$tmp"
+  trap 'rm -Pf "$tmp"' EXIT
   cat > "$tmp" <<EOF
 # $name
 
@@ -142,12 +160,11 @@ EOF
   before=$(shasum "$tmp")
   "${EDITOR:-vi}" "$tmp"
   if [ "$(shasum "$tmp")" = "$before" ]; then
-    rm -P "$tmp"
+    rm -P "$tmp"; trap - EXIT
     die "unchanged — aborted"
   fi
   encrypt_entry "$ENTRIES_DIR/$name.age" < "$tmp"
-  rm -P "$tmp"
-  trap - EXIT
+  rm -P "$tmp"; trap - EXIT
   index_set "$name" "$desc"
   echo "vault: added '$name'" >&2
 }
@@ -156,21 +173,38 @@ cmd_edit() {
   require_identity
   local name="${1:-}"
   valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  shift
   local f="$ENTRIES_DIR/$name.age"
   [ -f "$f" ] || die "no entry '$name'"
+  local desc="" body_file="" desc_set=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --desc)      shift; desc="${1:-}"; desc_set=1 ;;
+      --body-file) shift; body_file="${1:-}" ;;
+      *) die "unknown flag: $1" ;;
+    esac
+    shift
+  done
+  if [ -n "$body_file" ]; then
+    [ -s "$body_file" ] || die "body file empty or missing: $body_file"
+    encrypt_entry "$f.tmp" < "$body_file"
+    mv "$f.tmp" "$f"
+    [ -n "$desc_set" ] && index_set "$name" "$desc"
+    echo "vault: updated '$name'" >&2
+    return 0
+  fi
   local tmp
   tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
-  trap 'rm -Pf "$tmp"' EXIT
   chmod 600 "$tmp"
+  trap 'rm -Pf "$tmp"' EXIT
   if ! age -d -i "$IDENTITY" -o "$tmp" "$f"; then
-    rm -P "$tmp"
+    rm -P "$tmp"; trap - EXIT
     die "decryption declined or failed"
   fi
   "${EDITOR:-vi}" "$tmp"
   encrypt_entry "$f.tmp" < "$tmp"
   mv "$f.tmp" "$f"
-  rm -P "$tmp"
-  trap - EXIT
+  rm -P "$tmp"; trap - EXIT
   printf 'new description (empty = keep current): ' >&2
   read -r desc || true
   [ -n "$desc" ] && index_set "$name" "$desc"

@@ -47,6 +47,26 @@ out=$("$VAULT" list)
 check "list prints index" "foo	test entry" "$out"
 teardown
 
+setup
+printf 'top-secret\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+printf 'api\ttest api key\n' > "$VAULT_DIR/index"
+out=$("$VAULT" get api)
+check "get decrypts to stdout" "top-secret" "$out"
+out=$("$VAULT" get --code 1234 api)
+check "get with valid code decrypts" "top-secret" "$out"
+"$VAULT" get --code 12 api 2>/dev/null; check "malformed code rejected" "1" "$?"
+"$VAULT" get --code abcd api 2>/dev/null; check "non-numeric code rejected" "1" "$?"
+"$VAULT" get nope 2>/dev/null; check "missing entry exits non-zero" "1" "$?"
+"$VAULT" get 'BAD NAME' 2>/dev/null; check "invalid name exits non-zero" "1" "$?"
+teardown
+
+setup
+age-keygen -o "$TEST_DIR/other-key.txt" 2>/dev/null
+printf 'secret\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+VAULT_TEST_IDENTITY="$TEST_DIR/other-key.txt" "$VAULT" get api 2>/dev/null
+check "wrong identity exits non-zero" "1" "$?"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

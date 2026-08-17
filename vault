@@ -51,6 +51,44 @@ cmd_list() {
   cat "$INDEX"
 }
 
+require_identity() {
+  [ -f "$IDENTITY" ] || die "identity not found — run vault init"
+}
+
+valid_name() { [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
+
+confirm_request() { # <code> <name>
+  # Skipped in test mode so the suite stays headless.
+  [ -n "${VAULT_TEST_IDENTITY:-}" ] && return 0
+  osascript - "$1" "$2" <<'EOF' >/dev/null 2>&1 || die "request cancelled by user"
+on run argv
+  set theCode to item 1 of argv
+  set theName to item 2 of argv
+  display dialog "Session code " & theCode & " requests entry '" & theName & "'." & return & return & "Continue to Touch ID only if this matches what your agent announced." with title "vault secret request" buttons {"Cancel", "Continue"} default button "Continue" cancel button "Cancel" with icon caution
+end run
+EOF
+}
+
+cmd_get() {
+  require_identity
+  local code=""
+  if [ "${1:-}" = "--code" ]; then
+    code="${2:-}"
+    [[ "$code" =~ ^[0-9]{4}$ ]] || die "invalid code — expected 4 digits (--code NNNN)"
+    shift 2
+  fi
+  local name="${1:-}"
+  valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  local f="$ENTRIES_DIR/$name.age"
+  if [ ! -f "$f" ]; then
+    echo "vault: no entry '$name'" >&2
+    if [ -s "$INDEX" ]; then echo "available:" >&2; cut -f1 "$INDEX" >&2; fi
+    exit 1
+  fi
+  [ -n "$code" ] && confirm_request "$code" "$name"
+  age -d -i "$IDENTITY" "$f" || die "decryption declined or failed"
+}
+
 case "${1:-}" in
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;

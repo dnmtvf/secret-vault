@@ -137,6 +137,12 @@ check "remove deletes file" "1" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)
 check "remove clears index" "" "$(cat "$VAULT_DIR/index")"
 teardown
 
+check "SKILL.md exists" "0" "$([ -f skill/secret-vault/SKILL.md ]; echo $?)"
+head -5 skill/secret-vault/SKILL.md | grep -q '^name: secret-vault'
+check "SKILL.md has name frontmatter" "0" "$?"
+head -5 skill/secret-vault/SKILL.md | grep -q '^description:.*credential'
+check "SKILL.md has trigger description" "0" "$?"
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

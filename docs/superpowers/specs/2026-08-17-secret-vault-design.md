@@ -70,10 +70,10 @@ symlinked into `~/.local/bin` or `/usr/local/bin`).
 - Extracts and stores the public recipient in `recipient`.
 - Creates empty `index` and `entries/`.
 - Idempotent: refuses to overwrite an existing identity unless `--force`.
-- Optionally (interactive prompt): generate a passphrase-protected backup
-  recipient (`age-keygen | age -p`) stored as `identity-backup.txt.age`,
-  with its public key in `recipient-backup`. When present, all encryption
-  targets both recipients.
+- Prints a tip pointing at the README for the optional, manual backup
+  recipient procedure (passphrase-protected identity, public key stored as
+  `recipient-backup`). When `recipient-backup` exists, `add`/`edit` encrypt
+  to both recipients.
 
 ### `vault list`
 

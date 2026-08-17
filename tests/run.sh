@@ -137,6 +137,58 @@ check "remove deletes file" "1" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)
 check "remove clears index" "" "$(cat "$VAULT_DIR/index")"
 teardown
 
+# index_set suffix-name regression: adding "key" after "api-key" must not
+# be swallowed by the substring grep.
+setup
+cat > "$TEST_DIR/editor.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'content-%s\n' "$(basename "$1")" > "$1"
+EOF
+chmod +x "$TEST_DIR/editor.sh"
+printf 'api key desc\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" add api-key >/dev/null 2>&1
+check "add api-key exits 0" "0" "$?"
+printf 'key desc\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" add key >/dev/null 2>&1
+check "add key exits 0" "0" "$?"
+check "index has both api-key and key" "api-key	api key desc
+key	key desc" "$(cat "$VAULT_DIR/index")"
+out=$("$VAULT" list)
+case "$out" in *api-key*key*) ok "list shows both names" ;; *) bad "list shows both names"; echo "  got: $out" ;; esac
+teardown
+
+# cmd_edit with EOF on stdin must still exit 0 after a successful edit.
+setup
+printf '# api\n\n## Credentials\n- API_KEY=abc123\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+printf 'api\told desc\n' > "$VAULT_DIR/index"
+cat > "$TEST_DIR/editor.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '# api\n\n## Credentials\n- API_KEY=eof789\n' > "$1"
+EOF
+chmod +x "$TEST_DIR/editor.sh"
+EDITOR="$TEST_DIR/editor.sh" "$VAULT" edit api >/dev/null 2>&1 < /dev/null
+check "edit with EOF stdin exits 0" "0" "$?"
+out=$("$VAULT" get api)
+case "$out" in *eof789*) ok "EOF edit re-encrypted new content" ;; *) bad "EOF edit re-encrypted new content"; echo "  got: $out" ;; esac
+teardown
+
+# real-mode recipients(): entry must decrypt with BOTH main and backup keys.
+setup
+age-keygen -o "$TEST_DIR/key2.txt" 2>/dev/null
+age-keygen -y "$TEST_DIR/key2.txt" > "$VAULT_DIR/recipient-backup"
+cat "$VAULT_DIR/recipient" 2>/dev/null || true
+printf '%s\n' "$VAULT_TEST_RECIPIENT" > "$VAULT_DIR/recipient"
+cat > "$TEST_DIR/editor.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'dual-secret\n' > "$1"
+EOF
+chmod +x "$TEST_DIR/editor.sh"
+printf 'dual desc\n' | env -u VAULT_TEST_RECIPIENT EDITOR="$TEST_DIR/editor.sh" "$VAULT" add dual >/dev/null 2>&1
+check "real-mode add exits 0" "0" "$?"
+out=$(age -d -i "$TEST_DIR/key.txt" "$VAULT_DIR/entries/dual.age")
+check "entry decrypts with main identity" "dual-secret" "$out"
+out=$(age -d -i "$TEST_DIR/key2.txt" "$VAULT_DIR/entries/dual.age")
+check "entry decrypts with backup identity" "dual-secret" "$out"
+teardown
+
 check "SKILL.md exists" "0" "$([ -f skill/secret-vault/SKILL.md ]; echo $?)"
 head -5 skill/secret-vault/SKILL.md | grep -q '^name: secret-vault'
 check "SKILL.md has name frontmatter" "0" "$?"

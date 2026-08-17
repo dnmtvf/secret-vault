@@ -342,7 +342,7 @@ cmd_get() {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `13 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `14 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -473,7 +473,7 @@ Note: `local args=()` + `"${args[@]}"` is bash-3.2-safe here because `args` is n
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `21 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `22 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -548,7 +548,7 @@ cmd_edit() {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `26 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `27 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -608,7 +608,7 @@ cmd_remove() {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `31 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `32 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -683,7 +683,7 @@ every decryption is approved by the human via Touch ID. The human is the gate.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `34 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `35 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 

@@ -16,11 +16,12 @@ ln -s "$PWD/vault" ~/.local/bin/vault   # or anywhere on PATH
 vault init
 ```
 
-To teach Kimi Code agents about the vault:
+To teach AI agents about the vault (Kimi Code `~/.agents/skills` always;
+Claude Code, Codex, Gemini when their config dirs exist):
 
 ```sh
-mkdir -p ~/.agents/skills
-cp -r skill/secret-vault ~/.agents/skills/
+./install-skills.sh                          # symlink the skill everywhere
+./install-skills.sh --agents-md AGENTS.md    # optionally add a pointer to a project's AGENTS.md
 ```
 
 ## Usage

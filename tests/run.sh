@@ -195,6 +195,31 @@ check "SKILL.md has name frontmatter" "0" "$?"
 head -5 skill/secret-vault/SKILL.md | grep -q '^description:.*credential'
 check "SKILL.md has trigger description" "0" "$?"
 
+# --- install-skills.sh ---
+
+setup
+HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR/.claude"
+HOME="$HOME_DIR" ./install-skills.sh >/dev/null 2>&1
+check "installer exits 0" "0" "$?"
+check "agents skill linked (always)" "0" "$([ -L "$HOME_DIR/.agents/skills/secret-vault" ]; echo $?)"
+check "claude skill linked (dir exists)" "0" "$([ -L "$HOME_DIR/.claude/skills/secret-vault" ]; echo $?)"
+check "codex skipped (no config dir)" "1" "$([ -e "$HOME_DIR/.codex/skills/secret-vault" ]; echo $?)"
+HOME="$HOME_DIR" ./install-skills.sh >/dev/null 2>&1
+check "rerun is idempotent" "0" "$?"
+teardown
+
+setup
+HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR"
+HOME="$HOME_DIR" ./install-skills.sh --agents-md "$TEST_DIR/AGENTS.md" >/dev/null 2>&1
+grep -qF 'secret-vault:start' "$TEST_DIR/AGENTS.md"
+check "agents-md snippet added" "0" "$?"
+grep -qF 'vault get --code' "$TEST_DIR/AGENTS.md"
+check "agents-md mentions code flow" "0" "$?"
+lines_before=$(wc -l < "$TEST_DIR/AGENTS.md" | tr -d ' ')
+HOME="$HOME_DIR" ./install-skills.sh --agents-md "$TEST_DIR/AGENTS.md" >/dev/null 2>&1
+check "agents-md double-append guarded" "$lines_before" "$(wc -l < "$TEST_DIR/AGENTS.md" | tr -d ' ')"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

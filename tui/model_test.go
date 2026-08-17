@@ -143,6 +143,19 @@ func TestWriteResultReloadsList(t *testing.T) {
 	}
 }
 
+func TestFormScreenShowsStatus(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("a"))
+	m = updated.(model)
+	updated, _ = m.Update(formSubmitMsg{name: "api", desc: "d", body: "x"})
+	m = updated.(model)
+	if !strings.Contains(m.View(), "already exists") {
+		t.Fatalf("view missing status: %q", m.View())
+	}
+}
+
 func TestStaleClearIgnored(t *testing.T) {
 	clip := &FakeClipboard{}
 	m := newModel(NewBackend(), clip)

@@ -210,7 +210,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) View() string {
 	switch m.screen {
 	case screenForm:
-		return m.form.View()
+		v := m.form.View()
+		if m.status != "" {
+			v += "\n" + statusStyle.Render(m.status)
+		}
+		return v
 	}
 	return m.list.View() + "\n" + statusStyle.Render(m.status)
 }

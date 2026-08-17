@@ -89,6 +89,71 @@ cmd_get() {
   age -d -i "$IDENTITY" "$f" || die "decryption declined or failed"
 }
 
+index_set() { # <name> <desc>
+  local name="$1" desc="$2"
+  touch "$INDEX"
+  if grep -qF "$name	" "$INDEX"; then
+    awk -v n="$name" -v d="$desc" 'BEGIN{FS=OFS="\t"} $1==n{$2=d} {print}' "$INDEX" > "$INDEX.tmp"
+    mv "$INDEX.tmp" "$INDEX"
+  else
+    printf '%s\t%s\n' "$name" "$desc" >> "$INDEX"
+  fi
+}
+
+index_del() { # <name>
+  [ -f "$INDEX" ] || return 0
+  awk -v n="$1" 'BEGIN{FS=OFS="\t"} $1!=n' "$INDEX" > "$INDEX.tmp"
+  mv "$INDEX.tmp" "$INDEX"
+}
+
+recipients() {
+  if [ -n "${VAULT_TEST_RECIPIENT:-}" ]; then
+    printf '%s\n' "$VAULT_TEST_RECIPIENT"
+    return
+  fi
+  [ -f "$RECIPIENT_FILE" ] && cat "$RECIPIENT_FILE"
+  [ -f "$BACKUP_RECIPIENT_FILE" ] && cat "$BACKUP_RECIPIENT_FILE"
+}
+
+encrypt_entry() { # stdin -> file $1
+  local out="$1" args=() r
+  while IFS= read -r r; do [ -n "$r" ] && args+=(-r "$r"); done < <(recipients)
+  [ "${#args[@]}" -gt 0 ] || die "no recipients — run vault init"
+  age "${args[@]}" -o "$out"
+}
+
+cmd_add() {
+  require_identity
+  local name="${1:-}"
+  valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  [ -f "$ENTRIES_DIR/$name.age" ] && die "entry '$name' already exists"
+  printf 'description (one line): ' >&2
+  read -r desc
+  [ -n "$desc" ] || die "description required"
+  local tmp before
+  tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
+  chmod 600 "$tmp"
+  cat > "$tmp" <<EOF
+# $name
+
+## Credentials
+- KEY=value
+
+## Agent instructions
+
+EOF
+  before=$(shasum "$tmp")
+  "${EDITOR:-vi}" "$tmp"
+  if [ "$(shasum "$tmp")" = "$before" ]; then
+    rm -P "$tmp"
+    die "unchanged — aborted"
+  fi
+  encrypt_entry "$ENTRIES_DIR/$name.age" < "$tmp"
+  rm -P "$tmp"
+  index_set "$name" "$desc"
+  echo "vault: added '$name'" >&2
+}
+
 case "${1:-}" in
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;

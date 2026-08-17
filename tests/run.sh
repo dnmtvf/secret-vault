@@ -67,6 +67,35 @@ VAULT_TEST_IDENTITY="$TEST_DIR/other-key.txt" "$VAULT" get api 2>/dev/null
 check "wrong identity exits non-zero" "1" "$?"
 teardown
 
+setup
+cat > "$TEST_DIR/editor.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '# api\n\n## Credentials\n- API_KEY=abc123\n' > "$1"
+EOF
+chmod +x "$TEST_DIR/editor.sh"
+printf 'test api key\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" add api >/dev/null 2>&1
+check "add exits 0" "0" "$?"
+check "add writes entry file" "0" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)"
+check "add updates index" "api	test api key" "$(cat "$VAULT_DIR/index")"
+out=$("$VAULT" get api)
+case "$out" in *API_KEY=abc123*) ok "add/get round-trip" ;; *) bad "add/get round-trip"; echo "  got: $out" ;; esac
+check "temp file cleaned" "0" "$(ls "${TMPDIR:-/tmp}"/vault.* 2>/dev/null | wc -l | tr -d ' ')"
+
+# unchanged editor -> abort
+cat > "$TEST_DIR/noop-editor.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$TEST_DIR/noop-editor.sh"
+printf 'x\n' | EDITOR="$TEST_DIR/noop-editor.sh" "$VAULT" add unchanged 2>/dev/null
+check "unchanged add aborts" "1" "$?"
+check "aborted add leaves no file" "1" "$([ -f "$VAULT_DIR/entries/unchanged.age" ]; echo $?)"
+
+# duplicate rejection
+printf 'x\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" add api 2>/dev/null
+check "duplicate add rejected" "1" "$?"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

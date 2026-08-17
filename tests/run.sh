@@ -38,6 +38,15 @@ check "no args exits non-zero" "1" "$rc"
 case "$out" in *usage:*) ok "no args prints usage" ;; *) bad "no args prints usage"; echo "  got: $out" ;; esac
 teardown
 
+setup
+out=$("$VAULT" list 2>&1); rc=$?
+check "empty list exits 0" "0" "$rc"
+case "$out" in *"no entries"*) ok "empty list hints" ;; *) bad "empty list hints"; echo "  got: $out" ;; esac
+printf 'foo\ttest entry\n' > "$VAULT_DIR/index"
+out=$("$VAULT" list)
+check "list prints index" "foo	test entry" "$out"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

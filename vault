@@ -43,6 +43,14 @@ cmd_init() {
   echo "tip: create a backup recipient (see README) so a dead Mac doesn't lose your secrets" >&2
 }
 
+cmd_list() {
+  if [ ! -s "$INDEX" ]; then
+    echo "vault: no entries yet — vault add <name>" >&2
+    return 0
+  fi
+  cat "$INDEX"
+}
+
 case "${1:-}" in
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;

@@ -15,7 +15,7 @@ set -euo pipefail
 echo "$@" >> "$VAULT_FAKE_LOG"
 case "${1:-}" in
   list) printf 'api\ttest api\nbetterstack\tbs creds\n' ;;
-  get)  [ "${2:-}" = "api" ] && printf 'secret-body' || { echo "vault: no entry" >&2; exit 1; } ;;
+  get)  [ "${2:-}" = "api" ] && printf 'secret-body\n' || { echo "vault: no entry" >&2; exit 1; } ;;
   add)  shift; name="$1"; shift; while [ $# -gt 0 ]; do case "$1" in --body-file) shift; [ -s "$1" ] || { echo "vault: empty body" >&2; exit 1; } ;; esac; shift; done ;;
   edit) ;;
   remove) read -r c; [ "$c" = "y" ] || exit 1 ;;

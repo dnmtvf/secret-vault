@@ -113,11 +113,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 			return m, nil
 		}
-		m.copySeq++
 		if err := m.clip.Set(msg.body); err != nil {
 			m.status = "clipboard error: " + err.Error()
 			return m, nil
 		}
+		m.copySeq++ // only after a successful Set, so a failure keeps the previous tick live
 		m.status = "copied '" + msg.name + "' — clears in 45s"
 		return m, autoClear(m.copySeq)
 	case clearMsg:
@@ -158,7 +158,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case writeResultMsg:
 		if msg.err != nil {
-			m.screen = screenList
+			if m.screen == screenConfirm {
+				m.screen = screenList
+			}
 			m.status = msg.err.Error()
 			return m, nil
 		}

@@ -18,8 +18,8 @@ commands:
   init [--force]   create vault, generate Secure Enclave key
   list             list entries (name + description)
   get <name>       decrypt entry to stdout (Touch ID)
-  add <name>       create entry in $EDITOR
-  edit <name>      edit entry in $EDITOR
+  add <name>       create entry in $EDITOR (or --desc D --body-file F)
+  edit <name>      edit entry in $EDITOR (or --body-file F [--desc D])
   remove <name>    delete entry
 EOF
   exit 1
@@ -127,12 +127,15 @@ cmd_add() {
   local desc="" body_file=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --desc)      shift; desc="${1:-}" ;;
-      --body-file) shift; body_file="${1:-}" ;;
+      --desc)      shift; [ $# -gt 0 ] || die "--desc requires a value"; desc="$1" ;;
+      --body-file) shift; [ $# -gt 0 ] || die "--body-file requires a value"; body_file="$1" ;;
       *) die "unknown flag: $1" ;;
     esac
     shift
   done
+  case "$desc" in
+    *$'\t'*|*$'\n'*) die "description must be a single line (no tabs/newlines)" ;;
+  esac
   if [ -n "$body_file" ]; then
     [ -n "$desc" ] || die "--desc required with --body-file"
     [ -s "$body_file" ] || die "body file empty or missing: $body_file"
@@ -179,12 +182,17 @@ cmd_edit() {
   local desc="" body_file="" desc_set=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --desc)      shift; desc="${1:-}"; desc_set=1 ;;
-      --body-file) shift; body_file="${1:-}" ;;
+      --desc)      shift; [ $# -gt 0 ] || die "--desc requires a value"; desc="$1"; desc_set=1 ;;
+      --body-file) shift; [ $# -gt 0 ] || die "--body-file requires a value"; body_file="$1" ;;
       *) die "unknown flag: $1" ;;
     esac
     shift
   done
+  if [ -n "$desc_set" ]; then
+    case "$desc" in
+      *$'\t'*|*$'\n'*) die "description must be a single line (no tabs/newlines)" ;;
+    esac
+  fi
   if [ -n "$body_file" ]; then
     [ -s "$body_file" ] || die "body file empty or missing: $body_file"
     encrypt_entry "$f.tmp" < "$body_file"

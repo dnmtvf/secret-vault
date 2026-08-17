@@ -247,6 +247,33 @@ case "$out" in *KEY=v2*) ok "flag edit round-trip" ;; *) bad "flag edit round-tr
 check "flag edit updates desc" "api	flag edit" "$(cat "$VAULT_DIR/index")"
 "$VAULT" edit api --body-file "$TEST_DIR/body2.txt" </dev/null >/dev/null 2>&1
 check "flag edit without --desc keeps desc" "api	flag edit" "$(cat "$VAULT_DIR/index")"
+
+# control characters in edit --desc must not corrupt the TSV index
+"$VAULT" edit api --desc $'a\tb' --body-file "$TEST_DIR/body2.txt" </dev/null 2>/dev/null
+check "tab in edit --desc rejected" "1" "$?"
+check "edit desc unchanged after bad desc" "api	flag edit" "$(cat "$VAULT_DIR/index")"
+
+# dangling flags must die with a clear message, not a bare bash error
+out=$("$VAULT" add zz --desc 2>&1); rc=$?
+check "dangling add --desc exits non-zero" "1" "$rc"
+case "$out" in *"requires a value"*) ok "dangling add --desc message" ;; *) bad "dangling add --desc message"; echo "  got: $out" ;; esac
+out=$("$VAULT" add zz --desc x --body-file 2>&1); rc=$?
+check "dangling add --body-file exits non-zero" "1" "$rc"
+case "$out" in *"requires a value"*) ok "dangling add --body-file message" ;; *) bad "dangling add --body-file message"; echo "  got: $out" ;; esac
+out=$("$VAULT" edit api --desc 2>&1); rc=$?
+check "dangling edit --desc exits non-zero" "1" "$rc"
+case "$out" in *"requires a value"*) ok "dangling edit --desc message" ;; *) bad "dangling edit --desc message"; echo "  got: $out" ;; esac
+teardown
+
+# control characters in add --desc must not corrupt the TSV index
+setup
+printf '# api\n\n## Credentials\n- KEY=v1\n' > "$TEST_DIR/body.txt"
+"$VAULT" add bad --desc $'a\tb' --body-file "$TEST_DIR/body.txt" 2>/dev/null
+check "tab in --desc rejected" "1" "$?"
+"$VAULT" add bad --desc $'a\nb' --body-file "$TEST_DIR/body.txt" 2>/dev/null
+check "newline in --desc rejected" "1" "$?"
+check "index stays empty after bad desc" "" "$(cat "$VAULT_DIR/index")"
+check "no entry file after bad desc" "1" "$([ -f "$VAULT_DIR/entries/bad.age" ]; echo $?)"
 teardown
 
 # --- summary ---

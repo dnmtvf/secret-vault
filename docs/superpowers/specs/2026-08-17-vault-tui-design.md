@@ -100,7 +100,9 @@ matching confirmation.
 ## Security rules
 
 - Decrypted content exists only in process memory and the clipboard;
-  never written to disk by the TUI, never rendered on screen.
+  never written to disk by the TUI, never rendered on screen — with one
+  exception: the edit form's body field, where the human explicitly invoked
+  the edit and already passed Touch ID. The copy flow never renders content.
 - Clipboard auto-clears after 45s and on quit.
 - The TUI never passes `--code` (that flow is agent-facing only).
 - All writes go through the CLI's validated non-interactive flags.

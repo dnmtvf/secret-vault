@@ -58,7 +58,11 @@ func (b *Backend) List() ([]Entry, error) {
 }
 
 func (b *Backend) Get(name string) (string, error) {
-	return b.run("", "get", name)
+	out, err := b.run("", "get", name)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(out, "\n"), nil
 }
 
 // withBodyFile writes body to a private temp file for the CLI's

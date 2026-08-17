@@ -24,7 +24,8 @@ every decryption is approved by the human via Touch ID. The human is the gate.
 5. If no entry matches, ask the human to run `vault add <name>` — do not ask
    them to paste the secret into chat.
 6. Writes are human-only: NEVER run `vault add`, `vault edit`, or
-   `vault remove`. If a secret is missing or wrong, ask the human to fix it.
+   `vault remove` — including the non-interactive `--desc`/`--body-file`
+   flag forms. If a secret is missing or wrong, ask the human to fix it.
 7. If `vault get` fails or the Touch ID prompt is declined, do NOT retry in a
    loop — stop and ask the human.
 8. Never read `~/.vault/identity.txt` or decrypt `.age` files with anything

@@ -156,6 +156,47 @@ func TestWriteResultErrorFromConfirmReturnsToList(t *testing.T) {
 	}
 }
 
+func TestWriteResultErrorOnFormPreservesState(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("a"))
+	m = updated.(model)
+	m.form.name.SetValue("newentry")
+	m.form.desc.SetValue("typed desc")
+	updated, _ = m.Update(writeResultMsg{verb: "added", err: errTest})
+	m = updated.(model)
+	if m.screen != screenForm || !strings.Contains(m.status, "boom") {
+		t.Fatalf("screen=%v status=%q", m.screen, m.status)
+	}
+	if m.form.name.Value() != "newentry" || m.form.desc.Value() != "typed desc" {
+		t.Fatalf("form state lost: name=%q desc=%q", m.form.name.Value(), m.form.desc.Value())
+	}
+}
+
+// A failed clipboard write must not bump copySeq: the previous copy's
+// auto-clear tick is still live and must clear the old content on schedule.
+func TestFailedCopyKeepsPreviousTickLive(t *testing.T) {
+	clip := &FakeClipboard{}
+	m := newModel(NewBackend(), clip)
+	updated, _ := m.Update(copyResultMsg{name: "a", body: "first"})
+	m = updated.(model)
+	seq := m.copySeq
+	broken := failingClipboard{errTest}
+	m.clip = broken
+	updated, _ = m.Update(copyResultMsg{name: "b", body: "second"})
+	m = updated.(model)
+	if m.copySeq != seq || !strings.Contains(m.status, "clipboard error") {
+		t.Fatalf("copySeq=%d status=%q", m.copySeq, m.status)
+	}
+	m.clip = clip // restore so the clear write lands
+	updated, _ = m.Update(clearMsg{seq: seq})
+	m = updated.(model)
+	if clip.Content != "" || !strings.Contains(m.status, "cleared") {
+		t.Fatalf("clip=%+v status=%q", clip, m.status)
+	}
+}
+
 func TestFormScreenShowsStatus(t *testing.T) {
 	m := testModel()
 	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})

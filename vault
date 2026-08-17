@@ -132,6 +132,7 @@ cmd_add() {
   [ -n "$desc" ] || die "description required"
   local tmp before
   tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
+  trap 'rm -Pf "$tmp"' EXIT
   chmod 600 "$tmp"
   cat > "$tmp" <<EOF
 # $name
@@ -150,8 +151,34 @@ EOF
   fi
   encrypt_entry "$ENTRIES_DIR/$name.age" < "$tmp"
   rm -P "$tmp"
+  trap - EXIT
   index_set "$name" "$desc"
   echo "vault: added '$name'" >&2
+}
+
+cmd_edit() {
+  require_identity
+  local name="${1:-}"
+  valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
+  local f="$ENTRIES_DIR/$name.age"
+  [ -f "$f" ] || die "no entry '$name'"
+  local tmp
+  tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
+  trap 'rm -Pf "$tmp"' EXIT
+  chmod 600 "$tmp"
+  if ! age -d -i "$IDENTITY" -o "$tmp" "$f"; then
+    rm -P "$tmp"
+    die "decryption declined or failed"
+  fi
+  "${EDITOR:-vi}" "$tmp"
+  encrypt_entry "$f.tmp" < "$tmp"
+  mv "$f.tmp" "$f"
+  rm -P "$tmp"
+  trap - EXIT
+  printf 'new description (empty = keep current): ' >&2
+  read -r desc
+  [ -n "$desc" ] && index_set "$name" "$desc"
+  echo "vault: updated '$name'" >&2
 }
 
 case "${1:-}" in

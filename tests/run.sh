@@ -96,6 +96,35 @@ printf 'x\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" add api 2>/dev/null
 check "duplicate add rejected" "1" "$?"
 teardown
 
+setup
+printf '# api\n\n## Credentials\n- API_KEY=abc123\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+printf 'api\told desc\n' > "$VAULT_DIR/index"
+cat > "$TEST_DIR/editor.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '# api\n\n## Credentials\n- API_KEY=rotated456\n' > "$1"
+EOF
+chmod +x "$TEST_DIR/editor.sh"
+printf 'new desc\n' | EDITOR="$TEST_DIR/editor.sh" "$VAULT" edit api >/dev/null 2>&1
+check "edit exits 0" "0" "$?"
+out=$("$VAULT" get api)
+case "$out" in *rotated456*) ok "edit re-encrypts new content" ;; *) bad "edit re-encrypts new content"; echo "  got: $out" ;; esac
+check "edit updates description" "api	new desc" "$(cat "$VAULT_DIR/index")"
+check "edit cleans temp file" "0" "$(ls "${TMPDIR:-/tmp}"/vault.* 2>/dev/null | wc -l | tr -d ' ')"
+"$VAULT" edit ghost 2>/dev/null; check "edit missing entry exits non-zero" "1" "$?"
+teardown
+
+setup
+cat > "$TEST_DIR/fail-editor.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "secret content" > "$1"
+exit 1
+EOF
+chmod +x "$TEST_DIR/fail-editor.sh"
+printf 'desc\n' | EDITOR="$TEST_DIR/fail-editor.sh" "$VAULT" add leaktest 2>/dev/null
+check "failing editor aborts add" "1" "$?"
+check "no plaintext temp leaked" "0" "$(ls "${TMPDIR:-/tmp}"/vault.* 2>/dev/null | wc -l | tr -d ' ')"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

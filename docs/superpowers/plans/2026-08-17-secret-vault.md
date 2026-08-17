@@ -258,14 +258,15 @@ git commit -m "feat: vault list"
 
 ---
 
-### Task 4: `vault get`
+### Task 4: `vault get` (with `--code NNNN` session confirmation)
 
 **Files:**
-- Modify: `vault` (insert `require_identity`, `valid_name`, `cmd_get`)
+- Modify: `vault` (insert `require_identity`, `valid_name`, `confirm_request`, `cmd_get`)
 - Modify: `tests/run.sh`
 
 **Interfaces:**
-- Produces: `require_identity` (dies if `$IDENTITY` missing), `valid_name <name>` (regex `^[a-z0-9][a-z0-9-]*$`), `cmd_get <name>` — decrypts to stdout via `age -d -i "$IDENTITY"`. Both reused by add/edit/remove.
+- Produces: `require_identity` (dies if `$IDENTITY` missing), `valid_name <name>` (regex `^[a-z0-9][a-z0-9-]*$`), `confirm_request <code> <name>` (osascript OK/Cancel dialog, skipped in test mode), `cmd_get [--code NNNN] <name>` — decrypts to stdout via `age -d -i "$IDENTITY"`. `require_identity`/`valid_name` are reused by add/edit/remove.
+- Design note (spec): the Touch ID prompt from age-plugin-se is NOT customizable; the session code lives in a vault-owned dialog shown before decrypt.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -275,6 +276,10 @@ printf 'top-secret\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/ap
 printf 'api\ttest api key\n' > "$VAULT_DIR/index"
 out=$("$VAULT" get api)
 check "get decrypts to stdout" "top-secret" "$out"
+out=$("$VAULT" get --code 1234 api)
+check "get with valid code decrypts" "top-secret" "$out"
+"$VAULT" get --code 12 api 2>/dev/null; check "malformed code rejected" "1" "$?"
+"$VAULT" get --code abcd api 2>/dev/null; check "non-numeric code rejected" "1" "$?"
 "$VAULT" get nope 2>/dev/null; check "missing entry exits non-zero" "1" "$?"
 "$VAULT" get 'BAD NAME' 2>/dev/null; check "invalid name exits non-zero" "1" "$?"
 teardown
@@ -287,7 +292,7 @@ check "wrong identity exits non-zero" "1" "$?"
 teardown
 ```
 
-(The wrong-identity case simulates a declined/failed decrypt without Touch ID.)
+(The wrong-identity case simulates a declined/failed decrypt without Touch ID. Dialog is skipped in test mode, keeping the suite headless.)
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -302,8 +307,26 @@ require_identity() {
 
 valid_name() { [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 
+confirm_request() { # <code> <name>
+  # Skipped in test mode so the suite stays headless.
+  [ -n "${VAULT_TEST_IDENTITY:-}" ] && return 0
+  osascript - "$1" "$2" <<'EOF' >/dev/null 2>&1 || die "request cancelled by user"
+on run argv
+  set theCode to item 1 of argv
+  set theName to item 2 of argv
+  display dialog "Session code " & theCode & " requests entry '" & theName & "'." & return & return & "Continue to Touch ID only if this matches what your agent announced." with title "vault secret request" buttons {"Cancel", "Continue"} default button "Continue" cancel button "Cancel" with icon caution
+end run
+EOF
+}
+
 cmd_get() {
   require_identity
+  local code=""
+  if [ "${1:-}" = "--code" ]; then
+    code="${2:-}"
+    [[ "$code" =~ ^[0-9]{4}$ ]] || die "invalid code — expected 4 digits (--code NNNN)"
+    shift 2
+  fi
   local name="${1:-}"
   valid_name "$name" || die "invalid name — use lowercase letters, digits, dashes"
   local f="$ENTRIES_DIR/$name.age"
@@ -312,19 +335,20 @@ cmd_get() {
     if [ -s "$INDEX" ]; then echo "available:" >&2; cut -f1 "$INDEX" >&2; fi
     exit 1
   fi
+  [ -n "$code" ] && confirm_request "$code" "$name"
   age -d -i "$IDENTITY" "$f" || die "decryption declined or failed"
 }
 ```
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `12 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `13 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add vault tests/run.sh
-git commit -m "feat: vault get"
+git commit -m "feat: vault get with session-code confirmation"
 ```
 
 ---
@@ -449,7 +473,7 @@ Note: `local args=()` + `"${args[@]}"` is bash-3.2-safe here because `args` is n
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `19 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `21 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -524,7 +548,7 @@ cmd_edit() {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `24 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `26 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -584,7 +608,7 @@ cmd_remove() {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `29 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `31 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -637,8 +661,11 @@ every decryption is approved by the human via Touch ID. The human is the gate.
 ## Rules
 
 1. Run `vault list` to see available entries (name + one-line description).
-2. If an entry matches your need, tell the user WHY you need it, then run
-   `vault get <name>`. The Touch ID prompt is the user's approval step.
+2. If an entry matches your need, generate a random 4-digit session code, tell
+   the user WHY you need the secret together with the code ("requesting
+   `betterstack`, session code 1234"), then run `vault get --code <code>
+   <name>`. The human compares the announced code and entry name against the
+   vault dialog, then approves via Touch ID — they are the gate.
 3. Follow the entry's "Agent instructions" section — it may contain
    service-specific caveats and commands.
 4. Use credentials via environment variables scoped to the single command that
@@ -656,7 +683,7 @@ every decryption is approved by the human via Touch ID. The human is the gate.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `tests/run.sh` — Expected: `32 passed, 0 failed`
+Run: `tests/run.sh` — Expected: `34 passed, 0 failed`
 
 - [ ] **Step 5: Commit**
 
@@ -709,7 +736,9 @@ cp -r skill/secret-vault ~/.agents/skills/
 
 - `vault list` — show entries (name + description), no Touch ID
 - `vault add <name>` — create entry in $EDITOR (credentials + instructions)
-- `vault get <name>` — decrypt entry to stdout (Touch ID prompt)
+- `vault get [--code NNNN] <name>` — decrypt entry to stdout (Touch ID prompt).
+  With `--code`, a dialog shows the session code and entry name first — an AI
+  agent announces the code in its session so you can verify who is asking.
 - `vault edit <name>` — edit entry in $EDITOR
 - `vault remove <name>` — delete entry (asks confirmation)
 
@@ -742,6 +771,7 @@ brew install age age-plugin-se
 printf 'smoke test\n' | ./vault add smoke      # $EDITOR: write a fake credential, save
 ./vault list
 ./vault get smoke                              # expect Touch ID prompt, content on stdout
+./vault get --code 1234 smoke                  # expect dialog showing code 1234 + entry name, then Touch ID
 printf 'y\n' | ./vault remove smoke
 ```
 

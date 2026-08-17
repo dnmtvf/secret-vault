@@ -79,13 +79,23 @@ symlinked into `~/.local/bin` or `/usr/local/bin`).
 
 - Prints `index` (name + description). No decryption, no Touch ID.
 
-### `vault get <name>`
+### `vault get [--code NNNN] <name>`
 
 - `age -d -i identity.txt entries/<name>.age` to **stdout only**.
 - One Touch ID prompt per call; plaintext never touches disk.
+- With `--code NNNN` (exactly 4 digits): before decrypting, show a macOS
+  dialog (osascript) — "Session code NNNN requests entry '<name>'" with
+  OK/Cancel. Cancel aborts (non-zero exit) before any Touch ID prompt. The
+  agent generates the code, announces it in its session output, and passes it;
+  the human verifies the code AND the entry name shown in the dialog match
+  what the agent announced. (age-plugin-se's Touch ID prompt itself is not
+  customizable — verified against its source — so the code lives in this
+  vault-owned dialog.)
+- The dialog is skipped when `VAULT_TEST_IDENTITY` is set (test mode), so the
+  test suite stays headless.
 - Errors: missing entry → non-zero exit + list of available names from index;
   cancelled Touch ID (age fails) → non-zero exit with "decryption declined or
-  failed".
+  failed"; malformed code → non-zero exit with usage hint.
 
 ### `vault add <name>`
 
@@ -123,8 +133,12 @@ credential, or usage instructions for an external service.
 **Body rules:**
 
 1. Run `vault list` to see available entries and descriptions.
-2. If a match exists, tell the user *why* the secret is needed, then run
-   `vault get <name>`. The human approves via Touch ID — they are the gate.
+2. If a match exists, generate a random 4-digit session code, tell the user
+   *why* the secret is needed together with the code ("requesting
+   `betterstack`, session code 1234"), then run
+   `vault get --code <code> <name>`. The human compares the announced code and
+   entry name against the vault dialog, then approves via Touch ID — they are
+   the gate.
 3. Follow the entry's "Agent instructions" section. Use credentials via env
    vars scoped to the single command that needs them. NEVER write secrets
    into files, commits, logs, or chat output beyond what is needed.

@@ -169,3 +169,31 @@ func TestStaleClearIgnored(t *testing.T) {
 		t.Fatalf("clipboard=%q", clip.Content)
 	}
 }
+
+func TestDeleteFlow(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("d"))
+	m = updated.(model)
+	if m.screen != screenConfirm || m.pendingDelete != "api" {
+		t.Fatalf("screen=%v pending=%q", m.screen, m.pendingDelete)
+	}
+	updated, _ = m.Update(key("n")) // decline
+	m = updated.(model)
+	if m.screen != screenList || m.pendingDelete != "" {
+		t.Fatalf("screen=%v pending=%q", m.screen, m.pendingDelete)
+	}
+}
+
+func TestDeleteConfirmIssuesRemove(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("d"))
+	m = updated.(model)
+	_, cmd := m.Update(key("y"))
+	if cmd == nil {
+		t.Fatal("expected remove cmd")
+	}
+}

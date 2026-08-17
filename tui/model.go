@@ -65,15 +65,16 @@ func autoClear(seq int) tea.Cmd {
 }
 
 type model struct {
-	backend *Backend
-	clip    Clipboard
-	list    list.Model
-	form    formModel
-	screen  screen
-	status  string
-	copySeq int
-	width   int
-	height  int
+	backend       *Backend
+	clip          Clipboard
+	list          list.Model
+	form          formModel
+	screen        screen
+	status        string
+	pendingDelete string
+	copySeq       int
+	width         int
+	height        int
 }
 
 func newModel(b *Backend, c Clipboard) model {
@@ -164,6 +165,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.verb
 		return m, loadEntries(m.backend)
 	case tea.KeyMsg:
+		if m.screen == screenConfirm {
+			switch msg.String() {
+			case "y":
+				name := m.pendingDelete
+				m.pendingDelete = ""
+				m.status = "removing '" + name + "'…"
+				return m, func() tea.Msg {
+					return writeResultMsg{verb: "removed '" + name + "'", err: m.backend.Remove(name)}
+				}
+			default: // n, esc, anything else
+				m.pendingDelete = ""
+				m.screen = screenList
+				return m, nil
+			}
+		}
 		if m.screen == screenForm {
 			var cmd tea.Cmd
 			m.form, cmd = m.form.Update(msg)
@@ -196,6 +212,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						return editEntryMsg{entry: it.Entry, body: body}
 					}
 				}
+			case "d":
+				if it, ok := m.list.SelectedItem().(item); ok {
+					m.pendingDelete = it.Name
+					m.screen = screenConfirm
+					return m, nil
+				}
 			}
 		}
 	}
@@ -209,6 +231,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) View() string {
 	switch m.screen {
+	case screenConfirm:
+		return "Delete '" + m.pendingDelete + "'? [y/N]\n"
 	case screenForm:
 		v := m.form.View()
 		if m.status != "" {

@@ -48,6 +48,11 @@ type copyResultMsg struct {
 }
 type clearMsg struct{ seq int }
 
+type editEntryMsg struct {
+	entry Entry
+	body  string
+}
+
 func copySecret(b *Backend, name string, seq int) tea.Cmd {
 	return func() tea.Msg {
 		body, err := b.Get(name)
@@ -63,6 +68,7 @@ type model struct {
 	backend *Backend
 	clip    Clipboard
 	list    list.Model
+	form    formModel
 	screen  screen
 	status  string
 	copySeq int
@@ -119,7 +125,50 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "clipboard cleared"
 		}
 		return m, nil
+	case editEntryMsg:
+		m.form = newEditForm(msg.entry.Name, msg.entry.Desc, msg.body)
+		m.screen = screenForm
+		return m, nil
+	case formCancelMsg:
+		m.screen = screenList
+		return m, nil
+	case formSubmitMsg:
+		if !msg.editing {
+			for _, li := range m.list.Items() {
+				if li.(item).Name == msg.name {
+					m.status = "entry '" + msg.name + "' already exists"
+					return m, nil // stay on form
+				}
+			}
+		}
+		verb := "added"
+		if msg.editing {
+			verb = "updated"
+		}
+		m.status = "saving '" + msg.name + "'…"
+		return m, func() tea.Msg {
+			var err error
+			if msg.editing {
+				err = m.backend.Edit(msg.name, msg.desc, msg.body)
+			} else {
+				err = m.backend.Add(msg.name, msg.desc, msg.body)
+			}
+			return writeResultMsg{verb: verb, err: err}
+		}
+	case writeResultMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		m.screen = screenList
+		m.status = msg.verb
+		return m, loadEntries(m.backend)
 	case tea.KeyMsg:
+		if m.screen == screenForm {
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg)
+			return m, cmd
+		}
 		if m.screen == screenList && m.list.FilterState() != list.Filtering {
 			switch msg.String() {
 			case "ctrl+c", "q":
@@ -131,6 +180,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if it, ok := m.list.SelectedItem().(item); ok {
 					m.status = "Touch ID required for '" + it.Name + "'…"
 					return m, copySecret(m.backend, it.Name, m.copySeq+1)
+				}
+			case "a":
+				m.form = newAddForm()
+				m.screen = screenForm
+				return m, nil
+			case "e":
+				if it, ok := m.list.SelectedItem().(item); ok {
+					m.status = "Touch ID required for '" + it.Name + "'…"
+					return m, func() tea.Msg {
+						body, err := m.backend.Get(it.Name)
+						if err != nil {
+							return errMsg{err}
+						}
+						return editEntryMsg{entry: it.Entry, body: body}
+					}
 				}
 			}
 		}
@@ -144,5 +208,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) View() string {
+	switch m.screen {
+	case screenForm:
+		return m.form.View()
+	}
 	return m.list.View() + "\n" + statusStyle.Render(m.status)
 }

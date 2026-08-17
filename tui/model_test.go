@@ -110,6 +110,39 @@ func TestAutoClear(t *testing.T) {
 	}
 }
 
+func TestAddKeyOpensForm(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("a"))
+	m = updated.(model)
+	if m.screen != screenForm {
+		t.Fatalf("screen=%v", m.screen)
+	}
+}
+
+func TestDuplicateNameRejected(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("a"))
+	m = updated.(model)
+	updated, _ = m.Update(formSubmitMsg{name: "api", desc: "d", body: "x"})
+	m = updated.(model)
+	if m.screen != screenForm || !strings.Contains(m.status, "exists") {
+		t.Fatalf("screen=%v status=%q", m.screen, m.status)
+	}
+}
+
+func TestWriteResultReloadsList(t *testing.T) {
+	m := testModel()
+	updated, cmd := m.Update(writeResultMsg{verb: "added"})
+	m = updated.(model)
+	if cmd == nil || m.screen != screenList || !strings.Contains(m.status, "added") {
+		t.Fatalf("screen=%v status=%q", m.screen, m.status)
+	}
+}
+
 func TestStaleClearIgnored(t *testing.T) {
 	clip := &FakeClipboard{}
 	m := newModel(NewBackend(), clip)

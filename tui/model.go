@@ -1,0 +1,101 @@
+package main
+
+import (
+	"github.com/charmbracelet/bubbles/list"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+type screen int
+
+const (
+	screenList screen = iota
+	screenForm
+	screenConfirm
+)
+
+var statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+
+type item struct{ Entry }
+
+func (i item) Title() string       { return i.Name }
+func (i item) Description() string { return i.Desc }
+func (i item) FilterValue() string { return i.Name + " " + i.Desc }
+
+// Messages.
+type entriesMsg []Entry
+type errMsg struct{ err error }
+
+func (e errMsg) Error() string { return e.err.Error() }
+
+func loadEntries(b *Backend) tea.Cmd {
+	return func() tea.Msg {
+		entries, err := b.List()
+		if err != nil {
+			return errMsg{err}
+		}
+		return entriesMsg(entries)
+	}
+}
+
+type model struct {
+	backend *Backend
+	clip    Clipboard
+	list    list.Model
+	screen  screen
+	status  string
+	copySeq int
+	width   int
+	height  int
+}
+
+func newModel(b *Backend, c Clipboard) model {
+	l := list.New(nil, list.NewDefaultDelegate(), 80, 20)
+	l.Title = "vault"
+	l.SetShowHelp(true)
+	return model{
+		backend: b,
+		clip:    c,
+		list:    l,
+		screen:  screenList,
+		status:  "enter: copy · a: add · e: edit · d: delete · /: filter · q: quit",
+	}
+}
+
+func (m model) Init() tea.Cmd { return loadEntries(m.backend) }
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.list.SetSize(msg.Width, msg.Height-2)
+		return m, nil
+	case entriesMsg:
+		items := make([]list.Item, len(msg))
+		for i, e := range msg {
+			items[i] = item{e}
+		}
+		m.list.SetItems(items)
+		return m, nil
+	case errMsg:
+		m.status = msg.err.Error()
+		return m, nil
+	case tea.KeyMsg:
+		if m.screen == screenList && m.list.FilterState() != list.Filtering {
+			switch msg.String() {
+			case "ctrl+c", "q":
+				return m, tea.Quit
+			}
+		}
+	}
+	if m.screen == screenList {
+		var cmd tea.Cmd
+		m.list, cmd = m.list.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m model) View() string {
+	return m.list.View() + "\n" + statusStyle.Render(m.status)
+}

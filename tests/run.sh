@@ -34,6 +34,12 @@ check "no args exits non-zero" "1" "$rc"
 case "$out" in *usage:*) ok "no args prints usage" ;; *) bad "no args prints usage"; echo "  got: $out" ;; esac
 teardown
 
+setup
+"$VAULT" init
+check "init creates entries dir" "0" "$([ -d "$VAULT_DIR/entries" ]; echo $?)"
+check "init creates index" "0" "$([ -f "$VAULT_DIR/index" ]; echo $?)"
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

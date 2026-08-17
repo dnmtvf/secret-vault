@@ -25,6 +25,24 @@ EOF
   exit 1
 }
 
+cmd_init() {
+  mkdir -p "$ENTRIES_DIR"
+  touch "$INDEX"
+  if [ -n "${VAULT_TEST_IDENTITY:-}" ]; then
+    return 0  # test mode: identity/recipient provided via env
+  fi
+  command -v age >/dev/null          || die "age not found — brew install age"
+  command -v age-plugin-se >/dev/null || die "age-plugin-se not found — brew install age-plugin-se"
+  if [ -f "$VAULT_DIR/identity.txt" ] && [ "${1:-}" != "--force" ]; then
+    die "identity already exists — use --force to regenerate"
+  fi
+  age-plugin-se keygen --access-control=any-biometry -o "$VAULT_DIR/identity.txt"
+  chmod 600 "$VAULT_DIR/identity.txt"
+  age-plugin-se recipients -i "$VAULT_DIR/identity.txt" | grep '^age1' > "$RECIPIENT_FILE"
+  echo "vault initialized at $VAULT_DIR" >&2
+  echo "tip: create a backup recipient (see README) so a dead Mac doesn't lose your secrets" >&2
+}
+
 case "${1:-}" in
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;

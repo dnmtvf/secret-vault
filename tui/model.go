@@ -158,6 +158,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case writeResultMsg:
 		if msg.err != nil {
+			m.screen = screenList
 			m.status = msg.err.Error()
 			return m, nil
 		}

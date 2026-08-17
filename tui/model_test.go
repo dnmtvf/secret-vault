@@ -143,6 +143,19 @@ func TestWriteResultReloadsList(t *testing.T) {
 	}
 }
 
+func TestWriteResultErrorFromConfirmReturnsToList(t *testing.T) {
+	m := testModel()
+	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})
+	m = updated.(model)
+	updated, _ = m.Update(key("d"))
+	m = updated.(model)
+	updated, _ = m.Update(writeResultMsg{verb: "removed 'api'", err: errTest})
+	m = updated.(model)
+	if m.screen != screenList || !strings.Contains(m.status, "boom") {
+		t.Fatalf("screen=%v status=%q", m.screen, m.status)
+	}
+}
+
 func TestFormScreenShowsStatus(t *testing.T) {
 	m := testModel()
 	updated, _ := m.Update(entriesMsg{{Name: "api", Desc: "d"}})

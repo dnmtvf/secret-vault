@@ -53,3 +53,16 @@ Re-add existing entries with `vault edit` to cover them.
 ## Tests
 
 `tests/run.sh` — runs fully without Touch ID using a test age key.
+
+## TUI
+
+Interactive management UI (browse, copy secrets to clipboard with a 45s
+auto-clear, add/edit forms, delete with confirmation):
+
+```sh
+cd tui && go build -o vault-tui . && ln -sf "$PWD/vault-tui" ~/.local/bin/vault-tui
+vault-tui
+```
+
+Requires the `vault` CLI on PATH (`VAULT_BIN` overrides). All operations go
+through the CLI — Touch ID gates every decrypt.

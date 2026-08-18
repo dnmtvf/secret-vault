@@ -84,3 +84,6 @@ vault-tui
 
 Requires the `vault` CLI on PATH (`VAULT_BIN` overrides). All operations go
 through the CLI — Touch ID gates every decrypt.
+
+Keys: `enter` copy secret · `a` add · `e` edit (name field editable = rename)
+· `d` delete · type to filter · `q` quit (clears clipboard).

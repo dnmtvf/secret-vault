@@ -15,6 +15,7 @@ usage() {
 usage: vault <command> [args]
 
 commands:
+  setup [--check]  guided initial setup (deps, PATH, init, backup, skill, TUI)
   init [--force]   create vault, generate Secure Enclave key
   list             list entries (name + description)
   get <name>       decrypt entry to stdout (Touch ID)
@@ -232,7 +233,126 @@ cmd_remove() {
   echo "vault: removed '$name'" >&2
 }
 
+# --- setup wizard ---
+
+# Absolute path of the directory this script really lives in (resolves
+# symlinks, e.g. when invoked via ~/.local/bin/vault).
+script_dir() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [ -L "$src" ]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" != /* ]] && src="$dir/$src"
+  done
+  cd -P "$(dirname "$src")" && pwd
+}
+SCRIPT_DIR="$(script_dir)"
+
+step_deps_ok()   { command -v age >/dev/null && command -v age-plugin-se >/dev/null; }
+step_path_ok()   { command -v vault >/dev/null; }
+step_init_ok()   { [ -f "$IDENTITY" ]; }
+step_backup_ok() { [ -f "$BACKUP_RECIPIENT_FILE" ]; }
+step_skill_ok()  { [ -e "$HOME/.agents/skills/secret-vault" ]; }
+step_tui_ok()    { command -v vault-tui >/dev/null; }
+
+SETUP_REPORT_PENDING=0
+report_line() { # <detect-fn> <label> <fix-hint>
+  if "$1"; then printf '[done]    %s\n' "$2"
+  else printf '[pending] %s\n  fix: %s\n' "$2" "$3"; SETUP_REPORT_PENDING=1; fi
+}
+
+setup_report() {
+  SETUP_REPORT_PENDING=0
+  report_line step_deps_ok   "dependencies (age, age-plugin-se)" "brew install age age-plugin-se"
+  report_line step_path_ok   "vault on PATH"                     "ln -sf $SCRIPT_DIR/vault ~/.local/bin/vault"
+  report_line step_init_ok   "vault initialized"                 "vault init"
+  report_line step_backup_ok "backup recipient"                  "run 'vault setup' interactively"
+  report_line step_skill_ok  "agent skill installed"             "$SCRIPT_DIR/install-skills.sh"
+  report_line step_tui_ok    "TUI (vault-tui)"                   "cd $SCRIPT_DIR/tui && go build -o vault-tui . && ln -sf \$PWD/vault-tui ~/.local/bin/vault-tui"
+  [ "$SETUP_REPORT_PENDING" = 0 ]
+}
+
+do_deps() {
+  command -v brew >/dev/null || { echo "vault: Homebrew not found — install age and age-plugin-se manually" >&2; return 1; }
+  brew install age age-plugin-se
+}
+
+do_path() {
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$SCRIPT_DIR/vault" "$HOME/.local/bin/vault"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "note: ~/.local/bin is not on your PATH — add it to your shell profile" >&2 ;;
+  esac
+  echo "vault: linked ~/.local/bin/vault" >&2
+}
+
+do_backup() {
+  command -v age-keygen >/dev/null || { echo "vault: age-keygen not found" >&2; return 1; }
+  local tmp pub
+  tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
+  chmod 600 "$tmp"
+  trap 'rm -Pf "$tmp"' EXIT
+  age-keygen -o "$tmp" 2>/dev/null
+  pub=$(age-keygen -y "$tmp")
+  echo "choose a passphrase to encrypt the backup identity (store it somewhere safe)" >&2
+  age -p -o "$VAULT_DIR/identity-backup.txt.age" < "$tmp"
+  rm -P "$tmp"; trap - EXIT
+  printf '%s\n' "$pub" > "$BACKUP_RECIPIENT_FILE"
+  echo "vault: backup recipient added — new/edited entries will also encrypt to it" >&2
+  echo "vault: encrypted backup identity at $VAULT_DIR/identity-backup.txt.age — keep it + the passphrase off this Mac" >&2
+}
+
+do_skill() {
+  "$SCRIPT_DIR/install-skills.sh" || return 1
+  local ans path
+  printf "add a pointer to a project's AGENTS.md? [y/N] " >&2
+  read -r ans || true
+  if [ "$ans" = "y" ]; then
+    printf "path to AGENTS.md: " >&2
+    read -r path || true
+    [ -n "$path" ] && "$SCRIPT_DIR/install-skills.sh" --agents-md "$path"
+  fi
+}
+
+do_tui() {
+  command -v go >/dev/null || { echo "vault: go not found — skipping TUI build" >&2; return 1; }
+  (cd "$SCRIPT_DIR/tui" && go build -o vault-tui .) || return 1
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$SCRIPT_DIR/tui/vault-tui" "$HOME/.local/bin/vault-tui"
+  echo "vault: linked ~/.local/bin/vault-tui" >&2
+}
+
+ask_step() { # <label> <detect-fn> <action-fn>
+  local label="$1" detect="$2" action="$3" ans
+  "$detect" && return 0
+  printf "set up %s? [y/N] " "$label" >&2
+  read -r ans || true
+  [ "$ans" = "y" ] || { echo "vault: skipped $label" >&2; return 0; }
+  "$action" || echo "vault: step '$label' failed — fix and re-run vault setup" >&2
+}
+
+cmd_setup() {
+  if [ "${1:-}" = "--check" ] || [ ! -t 0 ]; then
+    setup_report
+    return
+  fi
+  echo "vault setup — current status:" >&2
+  setup_report || true
+  echo >&2
+  ask_step "dependencies"      step_deps_ok   do_deps
+  ask_step "vault on PATH"     step_path_ok   do_path
+  ask_step "vault initialized" step_init_ok   cmd_init
+  ask_step "backup recipient"  step_backup_ok do_backup
+  ask_step "agent skill"       step_skill_ok  do_skill
+  ask_step "TUI (vault-tui)"   step_tui_ok    do_tui
+  echo >&2
+  echo "vault setup — final status:" >&2
+  setup_report || true
+}
+
 case "${1:-}" in
+  setup)  shift; cmd_setup "$@" ;;
   init)   shift; cmd_init "$@" ;;
   list)   cmd_list ;;
   get)    shift; cmd_get "$@" ;;

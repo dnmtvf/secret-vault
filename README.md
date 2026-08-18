@@ -11,12 +11,19 @@ secret, but only you can release it.
 ## Install
 
 ```sh
-brew install age age-plugin-se
-ln -s "$PWD/vault" ~/.local/bin/vault   # or anywhere on PATH
-vault init
+./vault setup
 ```
 
-To teach AI agents about the vault (Kimi Code `~/.agents/skills` always;
+One guided wizard covers everything: dependencies (`age` + `age-plugin-se`
+via Homebrew), putting `vault` on PATH, creating the Secure Enclave key,
+adding a backup recipient, installing the agent skill, and building the TUI.
+Each step shows as `[done]` or `[pending]` and asks before changing anything.
+
+Re-run `vault setup` any time — it's idempotent and doubles as a doctor.
+`vault setup --check` (or any non-interactive run) just prints the status
+report with fix hints and exits non-zero while steps are pending.
+
+To manage the agent skill manually (Kimi Code `~/.agents/skills` always;
 Claude Code, Codex, Gemini when their config dirs exist):
 
 ```sh
@@ -38,14 +45,11 @@ Set `VAULT_DIR` to use a non-default location (default `~/.vault`).
 
 ## Backup (recommended)
 
-The Secure Enclave key cannot leave this Mac. Add a passphrase-protected
-backup recipient so a dead Mac doesn't lose your secrets:
-
-```sh
-age-keygen | age -p > ~/.vault/identity-backup.txt.age   # keep the printed public key:
-age-keygen -y <(age -d ~/.vault/identity-backup.txt.age) # or copy it from keygen output
-echo 'age1...backup public key...' > ~/.vault/recipient-backup
-```
+The Secure Enclave key cannot leave this Mac. `vault setup` offers to create
+a passphrase-protected backup recipient: the identity is encrypted to
+`~/.vault/identity-backup.txt.age` and its public key stored in
+`~/.vault/recipient-backup`. Keep both the file and the passphrase off this
+Mac (e.g. in a password manager) so a dead Mac doesn't lose your secrets.
 
 While `recipient-backup` exists, every new/edited entry encrypts to BOTH keys.
 Re-add existing entries with `vault edit` to cover them.

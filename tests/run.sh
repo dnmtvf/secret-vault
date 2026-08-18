@@ -276,6 +276,56 @@ check "index stays empty after bad desc" "" "$(cat "$VAULT_DIR/index")"
 check "no entry file after bad desc" "1" "$([ -f "$VAULT_DIR/entries/bad.age" ]; echo $?)"
 teardown
 
+# --- vault setup ---
+
+setup
+out=$("$VAULT" 2>&1)
+case "$out" in *setup*) ok "usage mentions setup" ;; *) bad "usage mentions setup"; echo "  got: $out" ;; esac
+teardown
+
+setup
+HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR"
+out=$(HOME="$HOME_DIR" "$VAULT" setup --check 2>&1); rc=$?
+check "setup --check with pending steps exits 1" "1" "$rc"
+case "$out" in *"[done]    dependencies"*) ok "setup detects deps installed" ;; *) bad "setup detects deps installed"; echo "  got: $out" ;; esac
+case "$out" in *"[pending] vault on PATH"*) ok "setup detects vault not on PATH" ;; *) bad "setup detects vault not on PATH"; echo "  got: $out" ;; esac
+case "$out" in *"[done]    vault initialized"*) ok "setup detects init done" ;; *) bad "setup detects init done"; echo "  got: $out" ;; esac
+case "$out" in *"[pending] backup recipient"*) ok "setup detects backup missing" ;; *) bad "setup detects backup missing"; echo "  got: $out" ;; esac
+case "$out" in *"[pending] agent skill"*) ok "setup detects skill missing" ;; *) bad "setup detects skill missing"; echo "  got: $out" ;; esac
+case "$out" in *"[pending] TUI"*) ok "setup detects TUI missing" ;; *) bad "setup detects TUI missing"; echo "  got: $out" ;; esac
+case "$out" in *"fix: ln -sf"*) ok "setup shows PATH fix hint" ;; *) bad "setup shows PATH fix hint"; echo "  got: $out" ;; esac
+case "$out" in *"install-skills.sh"*) ok "setup shows skill fix hint" ;; *) bad "setup shows skill fix hint"; echo "  got: $out" ;; esac
+teardown
+
+setup
+HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR"
+out=$(printf '' | HOME="$HOME_DIR" "$VAULT" setup 2>&1); rc=$?
+check "non-TTY setup falls back to report, exits 1" "1" "$rc"
+case "$out" in *"[pending] backup recipient"*) ok "non-TTY report lists steps" ;; *) bad "non-TTY report lists steps"; echo "  got: $out" ;; esac
+teardown
+
+setup
+HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR"
+age-keygen -o "$TEST_DIR/backup-key.txt" 2>/dev/null
+age-keygen -y "$TEST_DIR/backup-key.txt" > "$VAULT_DIR/recipient-backup"
+out=$(HOME="$HOME_DIR" "$VAULT" setup --check 2>&1)
+case "$out" in *"[done]    backup recipient"*) ok "backup detected after adding recipient" ;; *) bad "backup detected after adding recipient"; echo "  got: $out" ;; esac
+teardown
+
+setup
+HOME_DIR="$TEST_DIR/home"
+mkdir -p "$HOME_DIR/.agents/skills" "$TEST_DIR/bin"
+ln -s "$PWD/skill/secret-vault" "$HOME_DIR/.agents/skills/secret-vault"
+for t in age age-plugin-se vault vault-tui; do
+  printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/bin/$t"; chmod +x "$TEST_DIR/bin/$t"
+done
+age-keygen -o "$TEST_DIR/backup-key.txt" 2>/dev/null
+age-keygen -y "$TEST_DIR/backup-key.txt" > "$VAULT_DIR/recipient-backup"
+out=$(env HOME="$HOME_DIR" PATH="$TEST_DIR/bin:/usr/bin:/bin" "$VAULT" setup --check 2>&1); rc=$?
+check "setup --check all done exits 0" "0" "$rc"
+case "$out" in *"[pending]"*) bad "no pending steps when all done"; echo "  got: $out" ;; *) ok "no pending steps when all done" ;; esac
+teardown
+
 # --- summary ---
 echo
 echo "$pass passed, $fail failed"

@@ -145,11 +145,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		verb := "added"
 		if msg.editing {
 			verb = "updated"
+			if msg.name != msg.origName {
+				verb = "renamed '" + msg.origName + "' to '" + msg.name + "'"
+			}
 		}
 		m.status = "saving '" + msg.name + "'…"
 		return m, func() tea.Msg {
 			var err error
 			if msg.editing {
+				if msg.name != msg.origName {
+					if err = m.backend.Rename(msg.origName, msg.name); err != nil {
+						return writeResultMsg{verb: verb, err: err}
+					}
+				}
 				err = m.backend.Edit(msg.name, msg.desc, msg.body)
 			} else {
 				err = m.backend.Add(msg.name, msg.desc, msg.body)

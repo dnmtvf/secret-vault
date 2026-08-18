@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077  # everything the vault creates is owner-only (index, entries, recipients)
 
 VAULT_DIR="${VAULT_DIR:-$HOME/.vault}"
 ENTRIES_DIR="$VAULT_DIR/entries"
@@ -21,6 +22,7 @@ commands:
   get <name>       decrypt entry to stdout (Touch ID)
   add <name>       create entry in $EDITOR (or --desc D --body-file F)
   edit <name>      edit entry in $EDITOR (or --body-file F [--desc D])
+  rename <o> <n>   rename entry (Touch ID — proves key possession)
   remove <name>    delete entry
 EOF
   exit 1
@@ -28,6 +30,7 @@ EOF
 
 cmd_init() {
   mkdir -p "$ENTRIES_DIR"
+  chmod 700 "$VAULT_DIR" "$ENTRIES_DIR"
   touch "$INDEX"
   if [ -n "${VAULT_TEST_IDENTITY:-}" ]; then
     return 0  # test mode: identity/recipient provided via env
@@ -56,18 +59,46 @@ require_identity() {
   [ -f "$IDENTITY" ] || die "identity not found — run vault init"
 }
 
+# Prove key possession (Touch ID) before any operation that changes what an
+# existing name resolves to. Without this, any local process could overwrite
+# entries with attacker-controlled ciphertext — no decryption required.
+require_decrypt() { # <name>
+  age -d -i "$IDENTITY" "$ENTRIES_DIR/$1.age" > /dev/null 2>&1 ||
+    die "decryption declined or failed — refusing to modify '$1'"
+}
+
+# Descriptions end up in a TSV index, in agent context (vault list), and on
+# the human's terminal — reject anything beyond single-line printable ASCII.
+valid_desc() {
+  [ "$(printf '%s' "$1" | LC_ALL=C tr -d '\40-\176' | wc -c | tr -d ' ')" = "0" ]
+}
+
 valid_name() { [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 
-confirm_request() { # <code> <name>
-  # Skipped in test mode so the suite stays headless.
-  [ -n "${VAULT_TEST_IDENTITY:-}" ] && return 0
-  osascript - "$1" "$2" <<'EOF' >/dev/null 2>&1 || die "request cancelled by user"
+notify_request() { # <code-or-empty> <name>
+  # Skipped only under an explicit test flag. Any caller can set env vars, so
+  # the test *identity* alone must never silence the notification.
+  [ -n "${VAULT_TEST_NO_NOTIFY:-}" ] && return 0
+  # A notification, not a modal dialog: no click required. Consent is the
+  # Touch ID itself — touch only if the code matches what the agent announced.
+  if [ -n "$1" ]; then
+    # A coded request that cannot show its code must not proceed.
+    osascript - "$1" "$2" <<'EOF' >/dev/null 2>&1 || die "could not show confirmation notification — check notification permissions"
 on run argv
   set theCode to item 1 of argv
   set theName to item 2 of argv
-  display dialog "Session code " & theCode & " requests entry '" & theName & "'." & return & return & "Continue to Touch ID only if this matches what your agent announced." with title "vault secret request" buttons {"Cancel", "Continue"} default button "Continue" cancel button "Cancel" with icon caution
+  display notification "Entry '" & theName & "'. Approve Touch ID only if this matches what your agent announced." with title "vault secret request — code " & theCode sound name "Funk"
 end run
 EOF
+  else
+    # Codeless request (human/TUI flows): best-effort context, never block.
+    osascript - "$2" <<'EOF' >/dev/null 2>&1 || true
+on run argv
+  set theName to item 1 of argv
+  display notification "Entry '" & theName & "' requested without a session code." with title "vault secret request" sound name "Funk"
+end run
+EOF
+  fi
 }
 
 cmd_get() {
@@ -86,21 +117,25 @@ cmd_get() {
     if [ -s "$INDEX" ]; then echo "available:" >&2; cut -f1 "$INDEX" >&2; fi
     exit 1
   fi
-  [ -n "$code" ] && confirm_request "$code" "$name"
+  notify_request "$code" "$name"
   age -d -i "$IDENTITY" "$f" || die "decryption declined or failed"
 }
 
 index_set() { # <name> <desc>
-  local name="$1" desc="$2"
+  local name="$1" desc="$2" tmp
   touch "$INDEX"
-  awk -v n="$name" -v d="$desc" 'BEGIN{FS=OFS="\t"} $1==n{$2=d;f=1} {print} END{if(!f) print n,d}' "$INDEX" > "$INDEX.tmp"
-  mv "$INDEX.tmp" "$INDEX"
+  tmp=$(mktemp "$INDEX.XXXXXX")
+  # desc travels via the environment, not awk -v, so backslashes stay literal.
+  d="$desc" awk -v n="$name" 'BEGIN{FS=OFS="\t"} $1==n{$2=ENVIRON["d"];f=1} {print} END{if(!f) print n,ENVIRON["d"]}' "$INDEX" > "$tmp"
+  mv "$tmp" "$INDEX"
 }
 
 index_del() { # <name>
   [ -f "$INDEX" ] || return 0
-  awk -v n="$1" 'BEGIN{FS=OFS="\t"} $1!=n' "$INDEX" > "$INDEX.tmp"
-  mv "$INDEX.tmp" "$INDEX"
+  local tmp
+  tmp=$(mktemp "$INDEX.XXXXXX")
+  awk -v n="$1" 'BEGIN{FS=OFS="\t"} $1!=n' "$INDEX" > "$tmp"
+  mv "$tmp" "$INDEX"
 }
 
 recipients() {
@@ -134,9 +169,9 @@ cmd_add() {
     esac
     shift
   done
-  case "$desc" in
-    *$'\t'*|*$'\n'*) die "description must be a single line (no tabs/newlines)" ;;
-  esac
+  if [ -n "$desc" ]; then
+    valid_desc "$desc" || die "description must be single-line printable ASCII (no tabs, newlines, or control chars)"
+  fi
   if [ -n "$body_file" ]; then
     [ -n "$desc" ] || die "--desc required with --body-file"
     [ -s "$body_file" ] || die "body file empty or missing: $body_file"
@@ -145,9 +180,10 @@ cmd_add() {
     echo "vault: added '$name'" >&2
     return 0
   fi
-  printf 'description (one line): ' >&2
+  printf 'description (one line, e.g. "prod: GCP service account (GOOGLE_APPLICATION_CREDENTIALS)"): ' >&2
   read -r desc || true
   [ -n "$desc" ] || die "description required"
+  valid_desc "$desc" || die "description must be single-line printable ASCII (no tabs, newlines, or control chars)"
   local tmp before
   tmp=$(mktemp "${TMPDIR:-/tmp}/vault.XXXXXX")
   chmod 600 "$tmp"
@@ -156,7 +192,9 @@ cmd_add() {
 # $name
 
 ## Credentials
-- KEY=value
+- REAL_ENV_VAR_NAME=value   # use the name the codebase expects, e.g. OPENAI_API_KEY=sk-...
+# paste secrets as-is; for multi-line values (JSON, PEM) note the target
+# env var in Agent instructions — the agent normalizes at use time
 
 ## Agent instructions
 
@@ -190,12 +228,11 @@ cmd_edit() {
     shift
   done
   if [ -n "$desc_set" ]; then
-    case "$desc" in
-      *$'\t'*|*$'\n'*) die "description must be a single line (no tabs/newlines)" ;;
-    esac
+    valid_desc "$desc" || die "description must be single-line printable ASCII (no tabs, newlines, or control chars)"
   fi
   if [ -n "$body_file" ]; then
     [ -s "$body_file" ] || die "body file empty or missing: $body_file"
+    require_decrypt "$name"
     encrypt_entry "$f.tmp" < "$body_file"
     mv "$f.tmp" "$f"
     [ -n "$desc_set" ] && index_set "$name" "$desc"
@@ -216,7 +253,13 @@ cmd_edit() {
   rm -P "$tmp"; trap - EXIT
   printf 'new description (empty = keep current): ' >&2
   read -r desc || true
-  [ -n "$desc" ] && index_set "$name" "$desc"
+  if [ -n "$desc" ]; then
+    if valid_desc "$desc"; then
+      index_set "$name" "$desc"
+    else
+      echo "vault: invalid description (printable ASCII, single line) — keeping current" >&2
+    fi
+  fi
   echo "vault: updated '$name'" >&2
 }
 
@@ -251,7 +294,7 @@ SCRIPT_DIR="$(script_dir)"
 step_deps_ok()   { command -v age >/dev/null && command -v age-plugin-se >/dev/null; }
 step_path_ok()   { command -v vault >/dev/null; }
 step_init_ok()   { [ -f "$IDENTITY" ]; }
-step_backup_ok() { [ -f "$BACKUP_RECIPIENT_FILE" ]; }
+step_backup_ok() { [ -f "$BACKUP_RECIPIENT_FILE" ] && grep -q '^age1' "$BACKUP_RECIPIENT_FILE"; }
 step_skill_ok()  { [ -e "$HOME/.agents/skills/secret-vault" ]; }
 step_tui_ok()    { command -v vault-tui >/dev/null; }
 
@@ -265,7 +308,7 @@ setup_report() {
   SETUP_REPORT_PENDING=0
   report_line step_deps_ok   "dependencies (age, age-plugin-se)" "brew install age age-plugin-se"
   report_line step_path_ok   "vault on PATH"                     "ln -sf $SCRIPT_DIR/vault ~/.local/bin/vault"
-  report_line step_init_ok   "vault initialized"                 "vault init"
+  report_line step_init_ok   "Secure Enclave key (vault init)"   "vault init"
   report_line step_backup_ok "backup recipient"                  "run 'vault setup' interactively"
   report_line step_skill_ok  "agent skill installed"             "$SCRIPT_DIR/install-skills.sh"
   report_line step_tui_ok    "TUI (vault-tui)"                   "cd $SCRIPT_DIR/tui && go build -o vault-tui . && ln -sf \$PWD/vault-tui ~/.local/bin/vault-tui"
@@ -295,6 +338,7 @@ do_backup() {
   trap 'rm -Pf "$tmp"' EXIT
   age-keygen -o "$tmp" 2>/dev/null
   pub=$(age-keygen -y "$tmp")
+  case "$pub" in age1*) ;; *) rm -P "$tmp"; trap - EXIT; die "could not derive backup public key" ;; esac
   echo "choose a passphrase to encrypt the backup identity (store it somewhere safe)" >&2
   age -p -o "$VAULT_DIR/identity-backup.txt.age" < "$tmp"
   rm -P "$tmp"; trap - EXIT
@@ -323,9 +367,10 @@ do_tui() {
   echo "vault: linked ~/.local/bin/vault-tui" >&2
 }
 
-ask_step() { # <label> <detect-fn> <action-fn>
-  local label="$1" detect="$2" action="$3" ans
+ask_step() { # <label> <detect-fn> <action-fn> <description>
+  local label="$1" detect="$2" action="$3" desc="$4" ans
   "$detect" && return 0
+  echo "vault: $label — $desc" >&2
   printf "set up %s? [y/N] " "$label" >&2
   read -r ans || true
   [ "$ans" = "y" ] || { echo "vault: skipped $label" >&2; return 0; }
@@ -340,15 +385,35 @@ cmd_setup() {
   echo "vault setup — current status:" >&2
   setup_report || true
   echo >&2
-  ask_step "dependencies"      step_deps_ok   do_deps
-  ask_step "vault on PATH"     step_path_ok   do_path
-  ask_step "vault initialized" step_init_ok   cmd_init
-  ask_step "backup recipient"  step_backup_ok do_backup
-  ask_step "agent skill"       step_skill_ok  do_skill
-  ask_step "TUI (vault-tui)"   step_tui_ok    do_tui
+  ask_step "dependencies"     step_deps_ok   do_deps  "installs age + age-plugin-se via Homebrew (the encryption backend)"
+  ask_step "vault on PATH"    step_path_ok   do_path  "symlinks vault into ~/.local/bin so you can run it from anywhere"
+  ask_step "Secure Enclave key" step_init_ok cmd_init "creates $VAULT_DIR and generates the key that gates every decrypt — expect a Touch ID prompt"
+  ask_step "backup recipient" step_backup_ok do_backup "creates a passphrase-protected backup key so a dead Mac doesn't lose your secrets"
+  ask_step "agent skill"      step_skill_ok  do_skill "teaches AI agents (Kimi Code, Claude Code, Codex, Gemini) how to request secrets"
+  ask_step "TUI (vault-tui)"  step_tui_ok    do_tui   "builds the interactive management UI (requires Go)"
   echo >&2
   echo "vault setup — final status:" >&2
   setup_report || true
+  echo >&2
+  echo "note: restart or reload your agent sessions so they pick up the skill and" >&2
+  echo "any AGENTS.md changes (desktop apps like Codex: quit and reopen the app)." >&2
+}
+
+cmd_rename() {
+  local old="${1:-}" new="${2:-}"
+  valid_name "$old" || die "invalid name — use lowercase letters, digits, dashes"
+  valid_name "$new" || die "invalid new name — use lowercase letters, digits, dashes"
+  [ "$old" != "$new" ] || die "names are the same"
+  [ -f "$ENTRIES_DIR/$old.age" ] || die "no entry '$old'"
+  [ ! -f "$ENTRIES_DIR/$new.age" ] || die "entry '$new' already exists"
+  require_identity
+  require_decrypt "$old"
+  mv "$ENTRIES_DIR/$old.age" "$ENTRIES_DIR/$new.age"
+  local desc
+  desc=$(awk -v n="$old" 'BEGIN{FS=OFS="\t"} $1==n{print $2}' "$INDEX" 2>/dev/null)
+  index_del "$old"
+  index_set "$new" "$desc"
+  echo "vault: renamed '$old' to '$new'" >&2
 }
 
 case "${1:-}" in
@@ -358,6 +423,7 @@ case "${1:-}" in
   get)    shift; cmd_get "$@" ;;
   add)    shift; cmd_add "$@" ;;
   edit)   shift; cmd_edit "$@" ;;
+  rename) shift; cmd_rename "$@" ;;
   remove) shift; cmd_remove "$@" ;;
   *)      usage ;;
 esac

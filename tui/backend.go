@@ -105,6 +105,11 @@ func (b *Backend) Edit(name, desc, body string) error {
 	})
 }
 
+func (b *Backend) Rename(old, new string) error {
+	_, err := b.run("", "rename", old, new)
+	return err
+}
+
 func (b *Backend) Remove(name string) error {
 	_, err := b.run("y\n", "remove", name)
 	return err

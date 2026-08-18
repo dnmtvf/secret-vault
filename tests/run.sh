@@ -10,6 +10,7 @@ setup() {
   age-keygen -o "$TEST_DIR/key.txt" 2>/dev/null
   export VAULT_TEST_IDENTITY="$TEST_DIR/key.txt"
   export VAULT_TEST_RECIPIENT="$(age-keygen -y "$TEST_DIR/key.txt")"
+  export VAULT_TEST_NO_NOTIFY=1
   "$VAULT" init
 }
 
@@ -199,8 +200,9 @@ check "SKILL.md has trigger description" "0" "$?"
 
 setup
 HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR/.claude"
-HOME="$HOME_DIR" ./install-skills.sh >/dev/null 2>&1
+out=$(HOME="$HOME_DIR" ./install-skills.sh 2>&1)
 check "installer exits 0" "0" "$?"
+case "$out" in *"Restart or reload"*) ok "installer notes session reload" ;; *) bad "installer notes session reload"; echo "  got: $out" ;; esac
 check "agents skill linked (always)" "0" "$([ -L "$HOME_DIR/.agents/skills/secret-vault" ]; echo $?)"
 check "claude skill linked (dir exists)" "0" "$([ -L "$HOME_DIR/.claude/skills/secret-vault" ]; echo $?)"
 check "codex skipped (no config dir)" "1" "$([ -e "$HOME_DIR/.codex/skills/secret-vault" ]; echo $?)"
@@ -285,11 +287,16 @@ teardown
 
 setup
 HOME_DIR="$TEST_DIR/home"; mkdir -p "$HOME_DIR"
-out=$(HOME="$HOME_DIR" "$VAULT" setup --check 2>&1); rc=$?
+# hermetic PATH: fake deps present, but no vault/vault-tui anywhere
+mkdir -p "$TEST_DIR/bin"
+for t in age age-plugin-se; do
+  printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/bin/$t"; chmod +x "$TEST_DIR/bin/$t"
+done
+out=$(env HOME="$HOME_DIR" PATH="$TEST_DIR/bin:/usr/bin:/bin" "$VAULT" setup --check 2>&1); rc=$?
 check "setup --check with pending steps exits 1" "1" "$rc"
 case "$out" in *"[done]    dependencies"*) ok "setup detects deps installed" ;; *) bad "setup detects deps installed"; echo "  got: $out" ;; esac
 case "$out" in *"[pending] vault on PATH"*) ok "setup detects vault not on PATH" ;; *) bad "setup detects vault not on PATH"; echo "  got: $out" ;; esac
-case "$out" in *"[done]    vault initialized"*) ok "setup detects init done" ;; *) bad "setup detects init done"; echo "  got: $out" ;; esac
+case "$out" in *"[done]    Secure Enclave key"*) ok "setup detects init done" ;; *) bad "setup detects init done"; echo "  got: $out" ;; esac
 case "$out" in *"[pending] backup recipient"*) ok "setup detects backup missing" ;; *) bad "setup detects backup missing"; echo "  got: $out" ;; esac
 case "$out" in *"[pending] agent skill"*) ok "setup detects skill missing" ;; *) bad "setup detects skill missing"; echo "  got: $out" ;; esac
 case "$out" in *"[pending] TUI"*) ok "setup detects TUI missing" ;; *) bad "setup detects TUI missing"; echo "  got: $out" ;; esac
@@ -310,6 +317,9 @@ age-keygen -o "$TEST_DIR/backup-key.txt" 2>/dev/null
 age-keygen -y "$TEST_DIR/backup-key.txt" > "$VAULT_DIR/recipient-backup"
 out=$(HOME="$HOME_DIR" "$VAULT" setup --check 2>&1)
 case "$out" in *"[done]    backup recipient"*) ok "backup detected after adding recipient" ;; *) bad "backup detected after adding recipient"; echo "  got: $out" ;; esac
+printf '\n' > "$VAULT_DIR/recipient-backup"
+out=$(HOME="$HOME_DIR" "$VAULT" setup --check 2>&1)
+case "$out" in *"[pending] backup recipient"*) ok "empty recipient-backup counts as pending" ;; *) bad "empty recipient-backup counts as pending"; echo "  got: $out" ;; esac
 teardown
 
 setup
@@ -324,6 +334,72 @@ age-keygen -y "$TEST_DIR/backup-key.txt" > "$VAULT_DIR/recipient-backup"
 out=$(env HOME="$HOME_DIR" PATH="$TEST_DIR/bin:/usr/bin:/bin" "$VAULT" setup --check 2>&1); rc=$?
 check "setup --check all done exits 0" "0" "$rc"
 case "$out" in *"[pending]"*) bad "no pending steps when all done"; echo "  got: $out" ;; *) ok "no pending steps when all done" ;; esac
+teardown
+
+# --- vault rename ---
+
+setup
+printf 'x\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/old.age"
+printf 'old\told desc\n' > "$VAULT_DIR/index"
+"$VAULT" rename old new >/dev/null 2>&1
+check "rename exits 0" "0" "$?"
+check "rename moves entry file" "0" "$([ -f "$VAULT_DIR/entries/new.age" ]; echo $?)"
+check "rename removes old file" "1" "$([ -f "$VAULT_DIR/entries/old.age" ]; echo $?)"
+check "rename updates index" "new	old desc" "$(cat "$VAULT_DIR/index")"
+out=$("$VAULT" get new)
+check "renamed entry still decrypts" "x" "$out"
+"$VAULT" rename old again 2>/dev/null
+check "rename missing entry exits non-zero" "1" "$?"
+printf 'y\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/taken.age"
+"$VAULT" rename new taken 2>/dev/null
+check "rename to existing name rejected" "1" "$?"
+"$VAULT" rename new 'BAD NAME' 2>/dev/null
+check "rename to invalid name rejected" "1" "$?"
+"$VAULT" rename new new 2>/dev/null
+check "rename to same name rejected" "1" "$?"
+teardown
+
+# --- security: overwrite/rename gating, desc sanitizer, perms ---
+
+setup
+printf 'secret\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/api.age"
+printf 'api\ttest api\n' > "$VAULT_DIR/index"
+printf 'attacker-content\n' > "$TEST_DIR/evil.txt"
+age-keygen -o "$TEST_DIR/wrong-key.txt" 2>/dev/null
+# overwrite with a wrong identity must fail (Touch ID stand-in: decryption)
+VAULT_TEST_IDENTITY="$TEST_DIR/wrong-key.txt" "$VAULT" edit api --body-file "$TEST_DIR/evil.txt" 2>/dev/null
+check "edit --body-file with wrong identity rejected" "1" "$?"
+out=$("$VAULT" get api)
+check "entry unchanged after rejected edit" "secret" "$out"
+VAULT_TEST_IDENTITY="$TEST_DIR/wrong-key.txt" "$VAULT" rename api stolen 2>/dev/null
+check "rename with wrong identity rejected" "1" "$?"
+check "entry still at old name after rejected rename" "0" "$([ -f "$VAULT_DIR/entries/api.age" ]; echo $?)"
+"$VAULT" edit api --body-file "$TEST_DIR/evil.txt" --desc "updated" >/dev/null 2>&1
+check "edit --body-file with correct identity works" "0" "$?"
+out=$("$VAULT" get api)
+check "entry updated after gated edit" "attacker-content" "$out"
+teardown
+
+setup
+printf 'x\n' > "$TEST_DIR/b.txt"
+"$VAULT" add ctl --desc $'bad\x1b]escape' --body-file "$TEST_DIR/b.txt" 2>/dev/null
+check "control char in --desc rejected" "1" "$?"
+"$VAULT" add bs --desc 'has\nliteral' --body-file "$TEST_DIR/b.txt" >/dev/null 2>&1
+check "backslash desc allowed (ENVIRON-safe)" "0" "$?"
+check "backslash stored literally in index" 'bs	has\nliteral' "$(cat "$VAULT_DIR/index")"
+printf 'x\n' | age -r "$VAULT_TEST_RECIPIENT" -o "$VAULT_DIR/entries/e1.age"
+printf 'e1\torig desc\n' >> "$VAULT_DIR/index"
+printf 'has\ttab\n' | EDITOR=true "$VAULT" edit e1 >/dev/null 2>&1
+check "interactive edit with tab desc exits 0" "0" "$?"
+check "interactive edit keeps current desc on invalid input" "e1	orig desc" "$(grep '^e1' "$VAULT_DIR/index")"
+teardown
+
+setup
+printf 'x\n' > "$TEST_DIR/b.txt"
+"$VAULT" add perms --desc "d" --body-file "$TEST_DIR/b.txt" >/dev/null 2>&1
+check "vault dir is 700" "700" "$(stat -f %Lp "$VAULT_DIR")"
+check "index is 600" "600" "$(stat -f %Lp "$VAULT_DIR/index")"
+check "entry file is 600" "600" "$(stat -f %Lp "$VAULT_DIR/entries/perms.age")"
 teardown
 
 # --- summary ---

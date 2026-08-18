@@ -8,15 +8,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const bodyTemplate = "# name\n\n## Credentials\n- KEY=value\n\n## Agent instructions\n\n"
+const bodyTemplate = "# name\n\n## Credentials\n- REAL_ENV_VAR_NAME=value   # use the name the codebase expects, e.g. OPENAI_API_KEY=sk-...\n# paste secrets as-is; for multi-line values (JSON, PEM) note the target\n# env var in Agent instructions — the agent normalizes at use time\n\n## Agent instructions\n\n"
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 type formSubmitMsg struct {
-	editing bool
-	name    string
-	desc    string
-	body    string
+	editing  bool
+	origName string // set in edit mode; differs from name when renamed
+	name     string
+	desc     string
+	body     string
 }
 type formCancelMsg struct{}
 type writeResultMsg struct {
@@ -25,12 +26,13 @@ type writeResultMsg struct {
 }
 
 type formModel struct {
-	name    textinput.Model
-	desc    textinput.Model
-	body    textarea.Model
-	focus   int // 0=name, 1=desc, 2=body
-	editing bool
-	err     string
+	name     textinput.Model
+	desc     textinput.Model
+	body     textarea.Model
+	focus    int // 0=name, 1=desc, 2=body
+	editing  bool
+	origName string // edit mode: the entry's current name (rename detection)
+	err      string
 }
 
 func newForm() formModel {
@@ -38,7 +40,7 @@ func newForm() formModel {
 	name.Placeholder = "entry-name"
 	name.Focus()
 	desc := textinput.New()
-	desc.Placeholder = "one-line description"
+	desc.Placeholder = "env: purpose (ENV_VAR_NAME)"
 	body := textarea.New()
 	body.SetValue(bodyTemplate)
 	body.SetHeight(10)
@@ -50,6 +52,7 @@ func newAddForm() formModel { return newForm() }
 func newEditForm(name, desc, body string) formModel {
 	f := newForm()
 	f.editing = true
+	f.origName = name
 	f.name.SetValue(name)
 	f.desc.SetValue(desc)
 	f.body.SetValue(body)
@@ -60,7 +63,7 @@ func newEditForm(name, desc, body string) formModel {
 }
 
 func (f formModel) validate() string {
-	if !f.editing && !nameRe.MatchString(f.name.Value()) {
+	if !nameRe.MatchString(f.name.Value()) {
 		return "invalid name — lowercase letters, digits, dashes"
 	}
 	if f.desc.Value() == "" {
@@ -100,25 +103,22 @@ func (f formModel) Update(msg tea.Msg) (formModel, tea.Cmd) {
 			return f, nil
 		}
 		submit := formSubmitMsg{
-			editing: f.editing,
-			name:    f.name.Value(),
-			desc:    f.desc.Value(),
-			body:    f.body.Value(),
+			editing:  f.editing,
+			origName: f.origName,
+			name:     f.name.Value(),
+			desc:     f.desc.Value(),
+			body:     f.body.Value(),
 		}
 		return f, func() tea.Msg { return submit }
 	case "tab", "shift+tab":
-		lo := 0
-		if f.editing {
-			lo = 1 // name locked in edit mode
-		}
 		if key.String() == "tab" {
 			f.focus++
 			if f.focus > 2 {
-				f.focus = lo
+				f.focus = 0
 			}
 		} else {
 			f.focus--
-			if f.focus < lo {
+			if f.focus < 0 {
 				f.focus = 2
 			}
 		}

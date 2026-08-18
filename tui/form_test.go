@@ -49,7 +49,7 @@ func TestFormCancel(t *testing.T) {
 	}
 }
 
-func TestEditFormPrefilledAndNameLocked(t *testing.T) {
+func TestEditFormPrefilled(t *testing.T) {
 	f := newEditForm("api", "old desc", "old body")
 	if f.name.Value() != "api" || f.desc.Value() != "old desc" || f.body.Value() != "old body" {
 		t.Fatalf("prefill failed: %+v", f)
@@ -59,7 +59,34 @@ func TestEditFormPrefilledAndNameLocked(t *testing.T) {
 	}
 	_, cmd := f.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 	msg := cmd().(formSubmitMsg)
-	if !msg.editing || msg.name != "api" {
+	if !msg.editing || msg.name != "api" || msg.origName != "api" {
 		t.Fatalf("msg=%+v", msg)
+	}
+}
+
+func TestEditFormNameReachable(t *testing.T) {
+	f := newEditForm("api", "d", "b") // focus starts on desc (1)
+	updated, _ := f.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	if updated.focus != 0 {
+		t.Fatalf("name field unreachable in edit mode, focus=%d", updated.focus)
+	}
+}
+
+func TestEditFormRenameSubmitsOrigName(t *testing.T) {
+	f := newEditForm("api", "old desc", "old body")
+	f.name.SetValue("api2")
+	_, cmd := f.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	msg := cmd().(formSubmitMsg)
+	if msg.origName != "api" || msg.name != "api2" {
+		t.Fatalf("msg=%+v", msg)
+	}
+}
+
+func TestEditFormInvalidNameRejected(t *testing.T) {
+	f := newEditForm("api", "d", "b")
+	f.name.SetValue("BAD NAME")
+	updated, cmd := f.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if cmd != nil || !strings.Contains(updated.err, "invalid name") {
+		t.Fatalf("cmd=%v err=%q", cmd, updated.err)
 	}
 }

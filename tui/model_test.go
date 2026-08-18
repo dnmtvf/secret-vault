@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -131,6 +133,31 @@ func TestDuplicateNameRejected(t *testing.T) {
 	m = updated.(model)
 	if m.screen != screenForm || !strings.Contains(m.status, "exists") {
 		t.Fatalf("screen=%v status=%q", m.screen, m.status)
+	}
+}
+
+func TestEditRenameCallsRenameThenEdit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("VAULT_BIN", fakeVault(t, dir))
+	t.Setenv("VAULT_FAKE_LOG", filepath.Join(dir, "calls.log"))
+	m := newModel(NewBackend(), &FakeClipboard{})
+	_, cmd := m.Update(formSubmitMsg{editing: true, origName: "api", name: "api2", desc: "d", body: "x"})
+	if cmd == nil {
+		t.Fatal("expected save cmd")
+	}
+	msg, ok := cmd().(writeResultMsg)
+	if !ok || msg.err != nil {
+		t.Fatalf("msg=%+v", msg)
+	}
+	if !strings.Contains(msg.verb, "renamed 'api' to 'api2'") {
+		t.Fatalf("verb=%q", msg.verb)
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "calls.log"))
+	s := string(log)
+	ri := strings.Index(s, "rename api api2")
+	ei := strings.Index(s, "edit api2")
+	if ri < 0 || ei < 0 || ri > ei {
+		t.Fatalf("log=%q", s)
 	}
 }
 
